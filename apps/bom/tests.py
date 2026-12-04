@@ -829,3 +829,26 @@ class SheetDimensionLineTests(TestCase):
     def test_sheet_line_needs_length(self):
         with self.assertRaises(LineError):
             clean_dimension_line(self.ply.pk, 'Top', '2', '', '', '1')
+
+
+class SheetFeetTests(TestCase):
+    """Plywood / MDF sizes are always stored in feet."""
+
+    def setUp(self):
+        self.ply = Resource.objects.create(
+            resource_name='Plywood 12mm', category='Wood and Plywood',
+            material_type='sheet', unit='sqft', rate=Decimal('90'),
+        )
+
+    def test_feet_stay_feet(self):
+        line = clean_dimension_line(self.ply.pk, 'Top', '7', '', '3', '1',
+                                    width_unit='ft', length_unit='ft')
+        self.assertEqual((line['width'], line['length']), (Decimal('7'), Decimal('3')))
+        self.assertEqual((line['width_unit'], line['length_unit']), ('ft', 'ft'))
+
+    def test_other_units_are_converted_to_feet(self):
+        line = clean_dimension_line(self.ply.pk, 'Top', '30', '', '600', '1',
+                                    width_unit='in', length_unit='mm')
+        self.assertEqual(line['width'], Decimal('2.5'))
+        self.assertAlmostEqual(float(line['length']), 1.9685, places=4)
+        self.assertEqual((line['width_unit'], line['length_unit']), ('ft', 'ft'))

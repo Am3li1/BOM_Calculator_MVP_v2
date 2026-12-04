@@ -220,6 +220,8 @@ cost = calculated_quantity * resource.effective_rate  # confirmed correct, teste
 Built-in formula by `resource.material_type` (used unless a per-line custom formula is set):
 - **solid_wood** → CFT = W(in) × B(in) × L(ft) × pcs ÷ 144
 - **sheet** (plywood / MDF) → SFT = **W(ft) × L(ft)** × pcs. Sheets are two-dimensional: **no Breadth** anywhere (admin form, carpenter link form, assistant, review page); `breadth` is stored as 0 (`clean_dimension_line` forces it). Import reads sheet rows as Width × Length, falling back to Breath/BU when Length has no real unit (old workbooks used `Length 1, LU no` as a placeholder). Migration `bom.0010` moved existing sheet Breadth → Length.
+  Sheet sizes are **always stored in feet**: forms show a fixed "ft" instead of a unit dropdown, and `services.sheet_feet()` converts anything else (used by `clean_dimension_line`, admin dimension views, import). Migration `bom.0011` relabelled old "in" sheet sizes ≤ 12 as feet (they were feet typed under the old "in" default) and converted the rest.
+- **Product clone is an exact copy** (`products.views._copy_record`): every concrete field of the Product, its BOMItems and WoodParts is copied automatically (new fields included). Only the name, code, ids and timestamps differ. `ProductCloneExactTests` enforces this. `bom.0011` re-linked earlier clones' ungrouped rows by part name.
 
 ---
 

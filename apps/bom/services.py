@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 
+from apps.core.units import to_feet
 from apps.resources.models import Resource, DIMENSIONAL_UNIT_CODES
 
 from .models import BOMItem, WoodPart, Part
@@ -46,6 +47,22 @@ def _unit(value):
     return unit
 
 
+_FOUR_PLACES = Decimal('0.0001')
+
+
+def sheet_feet(value, unit):
+    """
+    Sheet materials (plywood / MDF) are always stored in feet. Converts a
+    size given in another length unit to feet (4 decimals, like the model
+    field); a non-length unit (nos, sqft…) is taken as feet already.
+    """
+    value = Decimal(str(value))
+    try:
+        return to_feet(value, (unit or 'ft').strip()).quantize(_FOUR_PLACES)
+    except ValueError:
+        return value
+
+
 def clean_bom_line(resource_id, quantity):
     """Standard BOM line → {'type': 'bom', 'resource', 'quantity'}."""
     return {
@@ -70,16 +87,32 @@ def clean_dimension_line(resource_id, part_name, width, breadth, length, pieces,
         raise LineError('Pieces must be at least 1.')
 
     resource = _resource(resource_id)
-    # Sheet materials (plywood / MDF) are two-dimensional — Width × Length.
-    # Breadth is never asked for and is stored as 0.
-    sheet = resource.material_type == 'sheet'
+    # Sheet materials (plywood / MDF) are two-dimensional — Width × Length,
+    # always in feet. Breadth is never asked for and is stored as 0.
+    if resource.material_type == 'sheet':
+        width = sheet_feet(_decimal(width, 'Width'), width_unit)
+        length = sheet_feet(_decimal(length, 'Length'), length_unit)
+        return {
+            'type': 'dimension',
+            'resource': resource,
+            'part_name': part_name[:200],
+            'width': width,
+            'breadth': Decimal('0'),
+            'height': Decimal('0'),
+            'length': length,
+            'width_unit': 'ft',
+            'breadth_unit': 'ft',
+            'height_unit': 'ft',
+            'length_unit': 'ft',
+            'pieces': pieces,
+        }
 
     return {
         'type': 'dimension',
         'resource': resource,
         'part_name': part_name[:200],
         'width':   _decimal(width, 'Width'),
-        'breadth': Decimal('0') if sheet else _decimal(breadth, 'Breadth'),
+        'breadth': _decimal(breadth, 'Breadth'),
         'height':  _decimal(height, 'Height', required=False, allow_zero=True),
         'length':  _decimal(length, 'Length'),
         'width_unit':   _unit(width_unit),

@@ -22,6 +22,17 @@ def _is_sheet(resource_id):
     return Resource.objects.filter(pk=resource_id, material_type='sheet').exists()
 
 
+def _sheet_size(value, unit):
+    """A sheet-material size converted to feet → (value, 'ft'). Blank or
+    invalid input is returned unchanged for the normal form checks."""
+    from decimal import InvalidOperation
+    from .services import sheet_feet
+    try:
+        return str(sheet_feet(value, unit)), 'ft'
+    except (InvalidOperation, ValueError, TypeError):
+        return value, unit
+
+
 @login_required
 @not_carpenter
 @admin_required
@@ -342,9 +353,11 @@ def woodpart_add(request, product_pk):
             if use_custom_formula else ''
         )
 
-        # Sheet materials (plywood / MDF) are Width × Length — no Breadth.
+        # Sheet materials (plywood / MDF) are Width × Length in feet — no Breadth.
         if _is_sheet(resource_id):
-            breadth = '0'
+            breadth, breadth_unit = '0', 'ft'
+            width, width_unit = _sheet_size(width, width_unit)
+            length, length_unit = _sheet_size(length, length_unit)
 
         if not all([resource_id, part_id, width, breadth, length, pieces]) or \
            (part_id == '__new__' and not new_part_name):
@@ -467,9 +480,11 @@ def woodpart_edit(request, pk):
             if use_custom_formula else ''
         )
 
-        # Sheet materials (plywood / MDF) are Width × Length — no Breadth.
+        # Sheet materials (plywood / MDF) are Width × Length in feet — no Breadth.
         if _is_sheet(resource_id):
-            breadth = '0'
+            breadth, breadth_unit = '0', 'ft'
+            width, width_unit = _sheet_size(width, width_unit)
+            length, length_unit = _sheet_size(length, length_unit)
 
         if not all([resource_id, part_name, width, breadth, length, pieces]):
             messages.error(request, 'Please fill in all fields.')

@@ -48,7 +48,8 @@ Rows:
 - Dimension row: resource, part name, width, breadth, length, \
 a unit for each ({units}), and pieces. Use stage_dimension. Sheet materials \
 (material_type "sheet": plywood, MDF) are two-dimensional: width and length \
-only. Never ask for or send breadth for them.
+only, always in feet (width_unit and length_unit "ft"). Never ask for or send \
+breadth for them.
 
 Rules:
 1. Always call search_resources first and use the id it returns. Never invent an \

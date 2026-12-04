@@ -115,6 +115,7 @@
                                         </option>
                                         {% endfor %}
                                     </select>
+                                    <div class="form-control-plaintext fw-semibold feet-only" style="display:none;">Feet</div>
                                 </div>
                             </div>
                         </div>
@@ -168,6 +169,7 @@
                                         </option>
                                         {% endfor %}
                                     </select>
+                                    <div class="form-control-plaintext fw-semibold feet-only" style="display:none;">Feet</div>
                                 </div>
                             </div>
                         </div>
@@ -323,6 +325,13 @@ function highlightFormulaPreset(materialType) {
         var isSheet = materialType === 'sheet';
         breadthCol.style.display = isSheet ? 'none' : '';
         breadthInput.required = !isSheet;
+        // ...and always in feet: the unit dropdowns become a fixed "Feet"
+        // (still submitted — hidden, not disabled).
+        [widthUnitSelect, lengthUnitSelect].forEach(function (select) {
+            select.style.display = isSheet ? 'none' : '';
+            select.parentNode.querySelector('.feet-only').style.display = isSheet ? 'block' : 'none';
+            if (isSheet) select.value = 'ft';
+        });
         if (isSheet) breadthInput.value = '';
     }
 

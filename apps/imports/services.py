@@ -839,13 +839,16 @@ def import_wood(path):
             pieces = int(float(row.get('Quantity', 1) or 1))
             if resource.material_type == 'sheet':
                 # Sheet materials are Width x Length — no Breadth.
+                # Always stored in feet.
+                from apps.bom.services import sheet_feet
                 length_col, length_unit_col = _sheet_length_columns(row)
-                length       = float(row[length_col])
-                length_unit  = _normalize(row.get(length_unit_col)).lower()
-                breadth      = 0
-                breadth_unit = length_unit
+                length = float(row[length_col])
                 if not (width > 0 and length > 0):
                     continue
+                width  = sheet_feet(width, width_unit)
+                length = sheet_feet(length, _normalize(row.get(length_unit_col)).lower())
+                width_unit = length_unit = breadth_unit = 'ft'
+                breadth = 0
             else:
                 breadth      = float(row['Breath'])
                 length       = float(row['Length'])
@@ -872,9 +875,7 @@ def import_wood(path):
                 'length':       length,
                 'length_unit':  length_unit,
                 'pieces':       pieces,
-                'part':         Part.objects.get_or_create(
-                                    product=product, name=part_name
-                                )[0],
+                'part':         Part.objects.get_or_create(name=part_name)[0],
             },
         )
 

@@ -192,6 +192,7 @@
                         <select id="dim-width-unit" class="form-select unit-select">
                             {% for code, label in unit_choices %}<option value="{{ code }}"{% if code == 'in' %} selected{% endif %}>{{ code }}</option>{% endfor %}
                         </select>
+                        <span class="input-group-text feet-only d-none">ft</span>
                     </div>
                 </div>
                 <div class="col-6" id="dim-breadth-col">
@@ -210,6 +211,7 @@
                         <select id="dim-length-unit" class="form-select unit-select">
                             {% for code, label in unit_choices %}<option value="{{ code }}"{% if code == 'in' %} selected{% endif %}>{{ code }}</option>{% endfor %}
                         </select>
+                        <span class="input-group-text feet-only d-none">ft</span>
                     </div>
                 </div>
             </div>
@@ -689,10 +691,17 @@
         return isSheet(resourceId) ? ['width', 'length'] : DIMS;
     }
 
+    // ...and always in feet: the unit dropdowns become a fixed "ft".
     function syncDimFields() {
         var opt = dimMaterial.selected();
         var sheet = !!(opt && isSheet(opt.id));
         $('dim-breadth-col').classList.toggle('d-none', sheet);
+        ['width', 'length'].forEach(function (dim) {
+            var select = $('dim-' + dim + '-unit');
+            select.classList.toggle('d-none', sheet);
+            select.parentNode.querySelector('.feet-only').classList.toggle('d-none', !sheet);
+            if (sheet) select.value = 'ft';
+        });
         if (sheet) $('dim-breadth').value = '';
     }
     dimMaterial.input.addEventListener('input', syncDimFields);

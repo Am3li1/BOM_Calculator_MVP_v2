@@ -216,6 +216,22 @@ def product_delete(request, pk):
     return redirect('products:list')
 
 
+def _copy_record(obj, exclude=(), **overrides):
+    """
+    Saves an exact copy of `obj` as a new row: every concrete field is
+    copied except the primary key, auto timestamps and `exclude`, then
+    `overrides` are applied. Used by Clone so nothing is ever left out.
+    """
+    skip = set(exclude) | {'created_at', 'updated_at'}
+    values = {
+        f.attname: getattr(obj, f.attname)
+        for f in obj._meta.concrete_fields
+        if not f.primary_key and f.name not in skip
+    }
+    values.update(overrides)
+    return type(obj).objects.create(**values)
+
+
 @login_required
 @not_carpenter
 @admin_required
@@ -264,46 +280,28 @@ def clone_product(request, pk):
         try:
             with transaction.atomic():
 
-                # Step 1: Create the new Product record
-                cloned_product = Product(
-                    product_name = new_name,
-                    product_code = _generate_unique_product_code(new_name),
-                    active       = original.active,
-                    is_deleted   = False,
+                # Exact copy: every field is copied (so new fields are
+                # picked up automatically) except the ones listed —
+                # the new name/code and the record's own bookkeeping.
+                cloned_product = _copy_record(
+                    original,
+                    exclude={'product_name', 'product_code', 'is_deleted'},
+                    product_name=new_name,
+                    product_code=_generate_unique_product_code(new_name),
+                    is_deleted=False,
                 )
-                cloned_product.save()
 
-                # Step 2: Copy all BOM Items
-                original_bom_items = BOMItem.objects.filter(
-                    product=original
-                ).select_related('resource')
-
+                # Step 2: Copy all BOM Items, exactly
                 bom_count = 0
-                for item in original_bom_items:
-                    BOMItem.objects.create(
-                        product  = cloned_product,  # ← new product
-                        resource = item.resource,   # ← same resource
-                        quantity = item.quantity,   # ← copied value
-                    )
+                for item in BOMItem.objects.filter(product=original).order_by('pk'):
+                    _copy_record(item, exclude={'product'}, product=cloned_product)
                     bom_count += 1
 
-                # Step 3: Copy all Wood Parts
-                original_wood_parts = WoodPart.objects.filter(
-                    product=original
-                ).select_related('resource')
-
+                # Step 3: Copy all Wood Parts, exactly — part grouping,
+                # units, height, formula, everything — in original order.
                 wood_count = 0
-                for part in original_wood_parts:
-                    WoodPart.objects.create(
-                        product      = cloned_product,
-                        resource     = part.resource,
-                        part_name    = part.part_name,
-                        width        = part.width,
-                        breadth      = part.breadth,
-                        length       = part.length,
-                        pieces       = part.pieces,
-                        formula_type = part.formula_type,
-                    )
+                for part in WoodPart.objects.filter(product=original).order_by('pk'):
+                    _copy_record(part, exclude={'product'}, product=cloned_product)
                     wood_count += 1
 
             # Clone successful
