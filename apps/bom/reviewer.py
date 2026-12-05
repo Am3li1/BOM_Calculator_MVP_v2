@@ -174,14 +174,14 @@ def _names(resource):
 
 # ── Learned data: product profiles ───────────────────────────────────
 
-def product_profiles():
+def product_profiles(company):
     """
-    Every active product's BOM quantities and measurements — the data the
+    Every active product of `company` (never another tenant's) — its BOM quantities and measurements — the data the
     reviewer learns from. Returns {product_id: Reference} (score 0).
     """
     profiles = {
         p.pk: Reference(product_id=p.pk, name=p.product_name, score=0.0)
-        for p in Product.active_products()
+        for p in Product.active_products(company)
     }
     for product_id, resource_id, quantity in (
         BOMItem.objects.filter(product_id__in=profiles, resource__active=True)
@@ -211,13 +211,13 @@ def _line_resources(lines):
 
 
 def find_similar_products(product_name, lines, product=None, based_on=None,
-                          profiles=None, k=MAX_REFERENCES):
+                          profiles=None, k=MAX_REFERENCES, company=None):
     """
     Nearest-neighbour search over product_profiles(): the product's own
     current BOM and the product it was copied from score highest, then
     shared name words ("wardrobe", "3-door") and shared materials.
     """
-    profiles = product_profiles() if profiles is None else profiles
+    profiles = product_profiles(company) if profiles is None else profiles
     tokens = name_tokens(product_name)
     submitted = _line_resources(lines)
     pinned = {p.pk for p in (product, based_on) if p is not None}
@@ -440,7 +440,7 @@ def dimension_outliers(lines, refs):
 
 # ── Feedback loop ────────────────────────────────────────────────────
 
-def suppressed_resources(product_name, resource_ids):
+def suppressed_resources(product_name, resource_ids, company):
     """
     Resources whose "missing" question the carpenter dismissed and the
     admin agreed with (left out of the approved BOM) at least
@@ -453,7 +453,8 @@ def suppressed_resources(product_name, resource_ids):
     counts = Counter()
     rows = (
         SubmissionFinding.objects
-        .filter(resource_id__in=resource_ids,
+        .filter(submission__company=company,
+                resource_id__in=resource_ids,
                 kind__in=['missing', 'companion'],
                 carpenter_response=SubmissionFinding.RESPONSE_DISMISSED,
                 admin_outcome=SubmissionFinding.OUTCOME_REJECTED)
@@ -466,13 +467,14 @@ def suppressed_resources(product_name, resource_ids):
     return {rid for rid, n in counts.items() if n >= SUPPRESS_AFTER}
 
 
-def recent_corrections(limit=10):
+def recent_corrections(company, limit=10):
     """Confirmed findings, for the LLM as worked examples."""
     from apps.carpenter.models import SubmissionFinding
 
     rows = (
         SubmissionFinding.objects
-        .filter(admin_outcome=SubmissionFinding.OUTCOME_CONFIRMED)
+        .filter(submission__company=company,
+                admin_outcome=SubmissionFinding.OUTCOME_CONFIRMED)
         .select_related('submission__product')
         .order_by('-id')[:limit]
     )
@@ -485,12 +487,13 @@ def recent_corrections(limit=10):
 
 # ── Entry point ──────────────────────────────────────────────────────
 
-def review(lines, product_name, product=None, based_on=None, use_ai=False):
+def review(lines, product_name, product=None, based_on=None, use_ai=False, *, company):
     """
     Checks cleaned lines (clean_bom_line / clean_dimension_line output).
-    Returns a list of Finding, statistics first, then AI extras.
+    Returns a list of Finding, statistics first, then AI extras. Learns
+    only from `company`'s own products and history.
     """
-    profiles = product_profiles()
+    profiles = product_profiles(company)
     refs = find_similar_products(product_name, lines, product=product,
                                  based_on=based_on, profiles=profiles)
 
@@ -502,7 +505,7 @@ def review(lines, product_name, product=None, based_on=None, use_ai=False):
 
     candidates = [f.resource_id for f in findings if f.kind in ('missing', 'companion')]
     if candidates:
-        hidden = suppressed_resources(product_name, candidates)
+        hidden = suppressed_resources(product_name, candidates, company)
         findings = [f for f in findings
                     if not (f.kind in ('missing', 'companion') and f.resource_id in hidden)]
 
@@ -510,7 +513,7 @@ def review(lines, product_name, product=None, based_on=None, use_ai=False):
         from . import reviewer_llm
         seen = {f.key for f in findings}
         for extra in reviewer_llm.ai_findings(product_name, lines, refs, findings,
-                                              recent_corrections()):
+                                              recent_corrections(company), company=company):
             if extra.key not in seen:
                 seen.add(extra.key)
                 findings.append(extra)

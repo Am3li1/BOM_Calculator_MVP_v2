@@ -2,7 +2,9 @@
 
 import re
 
-from django.shortcuts import render, redirect, get_object_or_404
+from django.shortcuts import render, redirect
+
+from apps.core.tenancy import company_object_or_404
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from apps.core.decorators import admin_required, not_carpenter
@@ -23,17 +25,17 @@ def _make_product_code(name):
     return code.strip('-').upper()[:30]
 
 
-def _generate_unique_product_code(name):
+def _generate_unique_product_code(name, company):
     """
     Slugifies `name` into a code, then resolves collisions by
     appending -2, -3, etc. Uniqueness is scoped to non-deleted
     products only (matches the existing business rule: product code
-    uniqueness is enforced among active/non-deleted records).
+    uniqueness is enforced among the company's non-deleted records).
     """
     base = _make_product_code(name)
     code = base
     suffix = 2
-    while Product.objects.filter(product_code=code, is_deleted=False).exists():
+    while Product.objects.for_company(company).filter(product_code=code, is_deleted=False).exists():
         tail = f'-{suffix}'
         code = f'{base[:30 - len(tail)]}{tail}'
         suffix += 1
@@ -46,7 +48,7 @@ def _generate_unique_product_code(name):
 def product_list(request):
     """Shows all non-deleted products with search."""
 
-    products = Product.objects.filter(is_deleted=False)
+    products = Product.objects.for_company(request.company).filter(is_deleted=False)
 
     # ── Search ──────────────────────────────────────────────────────
     search_query = request.GET.get('search', '').strip()
@@ -121,7 +123,7 @@ def product_create(request):
 
             # ── Check for a soft-deleted product with the same
             #    (unsuffixed) generated code ──
-            existing = Product.objects.filter(
+            existing = Product.objects.for_company(request.company).filter(
                 product_code__iexact=candidate_code,
                 is_deleted=True
             ).first()
@@ -140,7 +142,8 @@ def product_create(request):
                 )
             else:
                 product = form.save(commit=False)
-                product.product_code = _generate_unique_product_code(name)
+                product.company = request.company
+                product.product_code = _generate_unique_product_code(name, request.company)
                 product.save()
                 messages.success(
                     request,
@@ -170,7 +173,7 @@ def product_edit(request, pk):
     (it's used as an identifier elsewhere — imports, clone-restore
     matching) and is never shown or editable here.
     """
-    product = get_object_or_404(Product, pk=pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=pk, is_deleted=False)
 
     if request.method == 'POST':
         form = ProductForm(request.POST, instance=product)
@@ -203,7 +206,7 @@ def product_delete(request, pk):
     Soft delete — marks product as deleted but keeps data.
     Only responds to POST for security (no accidental GETs).
     """
-    product = get_object_or_404(Product, pk=pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=pk, is_deleted=False)
 
     if request.method == 'POST':
         product_name = product.product_name
@@ -251,7 +254,7 @@ def clone_product(request, pk):
     from django.db import transaction
     from apps.bom.models import BOMItem, WoodPart
 
-    original = get_object_or_404(Product, pk=pk, is_deleted=False)
+    original = company_object_or_404(Product, request.company, pk=pk, is_deleted=False)
 
     # Pre-fill the suggested name so the user has something to edit
     suggested_name = f'Copy of {original.product_name}'
@@ -287,7 +290,7 @@ def clone_product(request, pk):
                     original,
                     exclude={'product_name', 'product_code', 'is_deleted'},
                     product_name=new_name,
-                    product_code=_generate_unique_product_code(new_name),
+                    product_code=_generate_unique_product_code(new_name, request.company),
                     is_deleted=False,
                 )
 

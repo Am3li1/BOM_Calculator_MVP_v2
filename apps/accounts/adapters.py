@@ -57,7 +57,9 @@ class AllowlistSocialAccountAdapter(DefaultSocialAccountAdapter):
         UserModel = get_user_model()
         try:
             existing_user = UserModel.objects.get(email__iexact=email)
-        except UserModel.DoesNotExist:
+        except (UserModel.DoesNotExist, UserModel.MultipleObjectsReturned):
+            # Several accounts (possibly in different companies) sharing an
+            # email can't be told apart — refuse rather than guess.
             messages.error(
                 request,
                 'No matching admin account found for this Google email. '

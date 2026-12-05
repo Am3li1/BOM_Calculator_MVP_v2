@@ -91,20 +91,27 @@ class ResourceForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, categories=None, **kwargs):
+    def __init__(self, *args, company, categories=None, **kwargs):
         super().__init__(*args, **kwargs)
+        # Tenant: new resources belong to `company`; uniqueness is per
+        # company (checked in clean(), since `company` isn't a form field).
+        self.company = company
+        if self.instance.pk is None:
+            self.instance.company = company
 
         # ── Category dropdown (unchanged) ───────────────────────────
         if categories is None:
             from .models import ResourceCategory
-            categories = ResourceCategory.get_available_names()
+            categories = ResourceCategory.get_available_names(company)
 
+        # "+ Add new category…" — a new company starts with no
+        # categories at all, so this is how its first ones are made.
         category_choices = [('', '— Select Category —')] + [
             (name, name) for name in categories
-        ]
+        ] + [('__new__', '+ Add new category…')]
         self.fields['category'].widget = forms.Select(
             choices=category_choices,
-            attrs={'class': 'form-select'}
+            attrs={'class': 'form-select', 'id': 'id_category'}
         )
         self.fields['category'].required = True
 
@@ -160,3 +167,39 @@ class ResourceForm(forms.ModelForm):
             return new_unit
 
         return unit
+
+    def clean_category(self):
+        """Resolves "+ Add new category…" to the typed 'new_category' value."""
+        category = (self.cleaned_data.get('category') or '').strip()
+        if category == '__new__':
+            new_category = (self.data.get('new_category') or '').strip()
+            if not new_category:
+                raise forms.ValidationError(
+                    'Please type the new category, or pick an existing one.'
+                )
+            return new_category[:100]
+        return category
+
+    def save(self, commit=True):
+        resource = super().save(commit=commit)
+        if commit and resource.category:
+            # Register the category so it shows up for this company.
+            from .models import ResourceCategory
+            ResourceCategory.objects.get_or_create(
+                company=self.company, name=resource.category,
+            )
+        return resource
+
+    def clean(self):
+        cleaned = super().clean()
+        name = cleaned.get('resource_name')
+        category = cleaned.get('category')
+        if name and category:
+            clash = Resource.objects.for_company(self.company).filter(
+                resource_name=name, category=category,
+            ).exclude(pk=self.instance.pk)
+            if clash.exists():
+                raise forms.ValidationError(
+                    'A resource with this name already exists in this category.'
+                )
+        return cleaned

@@ -4,7 +4,7 @@
 # apps.accounts.adapters) — this module only keeps the admin-only User
 # Management UI.
 
-from django.shortcuts import render, redirect
+from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required
@@ -18,13 +18,21 @@ _VALID_ROLES     = {code for code, _ in UserProfile.ROLE_CHOICES}
 _VALID_LANGUAGES = {code for code, _ in UserProfile.LANGUAGE_CHOICES}
 
 
-def _save_role(user, role, language):
+def _save_role(user, role, language, company=None):
     """Role is applied through UserProfile.save(), which also keeps
-    user.is_staff in sync (admin ⇔ is_staff)."""
+    user.is_staff in sync (admin ⇔ is_staff). `company` is set only when
+    given (on create) — a user never moves between companies."""
     profile, _ = UserProfile.objects.get_or_create(user=user)
     profile.role     = role
     profile.language = language
+    if company is not None:
+        profile.company = company
     profile.save()
+
+
+def _company_user_or_404(request, pk):
+    """A user of the admin's own company — anyone else is a 404."""
+    return get_object_or_404(User, pk=pk, profile__company=request.company)
 
 
 def _form_context(**extra):
@@ -39,7 +47,8 @@ def _form_context(**extra):
 @not_carpenter
 @admin_required
 def user_list(request):
-    users = User.objects.select_related('profile').order_by('username')
+    users = (User.objects.select_related('profile')
+             .filter(profile__company=request.company).order_by('username'))
     return render(request, 'accounts/user_list.html', {
         'page_title': 'User Management',
         'users': users,
@@ -69,7 +78,7 @@ def user_create(request):
                     password=password,
                     is_staff=(role == UserProfile.ROLE_ADMIN),
                 )
-                _save_role(user, role, language)
+                _save_role(user, role, language, company=request.company)
             messages.success(request, f'User "{user.username}" created successfully.')
             return redirect('accounts:user_list')
 
@@ -83,7 +92,7 @@ def user_create(request):
 @not_carpenter
 @admin_required
 def user_edit(request, pk):
-    edited_user = User.objects.get(pk=pk)
+    edited_user = _company_user_or_404(request, pk)
 
     if request.method == 'POST':
         is_self   = edited_user == request.user
@@ -128,7 +137,7 @@ def user_edit(request, pk):
 @not_carpenter
 @admin_required
 def user_change_password(request, pk):
-    edited_user = User.objects.get(pk=pk)
+    edited_user = _company_user_or_404(request, pk)
 
     if request.method == 'POST':
         password  = request.POST.get('password', '').strip()
@@ -153,3 +162,64 @@ def user_change_password(request, pk):
         'page_title': f'Change Password — {edited_user.username}',
         'edited_user': edited_user,
     })
+
+# ── Public company sign-up ──────────────────────────────────────────
+
+SIGNUP_LIMIT_PER_HOUR = 5
+
+
+def _signup_throttled(request):
+    """At most SIGNUP_LIMIT_PER_HOUR sign-ups per IP per hour (best-effort,
+    per cache backend) — the page is public."""
+    from django.core.cache import cache
+    key = 'company-signup:%s' % request.META.get('REMOTE_ADDR', '')
+    count = cache.get(key, 0)
+    if count >= SIGNUP_LIMIT_PER_HOUR:
+        return True
+    cache.set(key, count + 1, 60 * 60)
+    return False
+
+
+def company_signup(request):
+    """
+    Creates a new, completely empty company (no categories, products,
+    resources, suppliers or BOM) and its first Admin, then logs them in.
+    Public — no login. See CLAUDE.md "Multi-tenancy".
+    """
+    from django.contrib.auth import login
+    from apps.core.models import Company, SystemConfig
+    from .forms import CompanySignupForm
+
+    if request.user.is_authenticated:
+        # Carpenters get 403 like everywhere outside their area; anyone
+        # else already belongs to a company.
+        from django.core.exceptions import PermissionDenied
+        from apps.core.roles import is_carpenter
+        if is_carpenter(request.user):
+            raise PermissionDenied
+        return redirect('core:dashboard')
+
+    if request.method == 'POST':
+        form = CompanySignupForm(request.POST)
+        if form.is_valid():
+            if _signup_throttled(request):
+                messages.error(request, 'Too many sign-ups from this network. Please try again later.')
+            else:
+                data = form.cleaned_data
+                with transaction.atomic():
+                    company = Company.objects.create(name=data['company_name'])
+                    SystemConfig.objects.create(company=company, company_name=company.name)
+                    user = User.objects.create_user(
+                        username=data['username'],
+                        email=data['email'],
+                        password=data['password'],
+                        is_staff=True,
+                    )
+                    _save_role(user, UserProfile.ROLE_ADMIN, 'en', company=company)
+                login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+                messages.success(request, f'Welcome! "{company.name}" is ready — start by adding resources and products.')
+                return redirect('core:dashboard')
+    else:
+        form = CompanySignupForm()
+
+    return render(request, 'accounts/signup.html', {'form': form})

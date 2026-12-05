@@ -10,7 +10,9 @@ def pending_submissions(request):
         return {}
     from .models import BOMSubmission
     return {
-        'pending_submission_count': BOMSubmission.objects.filter(
+        'pending_submission_count': BOMSubmission.objects.for_company(
+            getattr(request, 'company', None)
+        ).filter(
             status=BOMSubmission.STATUS_PENDING
         ).count(),
     }

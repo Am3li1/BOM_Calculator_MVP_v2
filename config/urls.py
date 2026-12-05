@@ -9,6 +9,15 @@ from allauth.account.views import LoginView, LogoutView
 
 from apps.products import api as products_api
 
+
+# Multi-tenancy: the Django admin lists every company's rows, so only
+# platform superusers may use it. Company admins (is_staff) work in the app.
+def _superuser_only(request):
+    return request.user.is_active and request.user.is_superuser
+
+
+admin.site.has_permission = _superuser_only
+
 urlpatterns = [
     path(settings.DJANGO_ADMIN_URL, admin.site.urls),
 

@@ -9,6 +9,9 @@ from . import views
 app_name = 'accounts'
 
 urlpatterns = [
+    # Public: create a new company + its first admin (no login)
+    path('signup/',                       views.company_signup,       name='signup'),
+
     # User management (admin only)
     path('users/',                        views.user_list,            name='user_list'),
     path('users/create/',                 views.user_create,          name='user_create'),

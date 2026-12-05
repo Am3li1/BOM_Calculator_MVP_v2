@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from apps.core.testing import make_company, make_user, tc  # noqa: F401
 
 
 class LoginFlowTests(TestCase):
@@ -9,8 +10,8 @@ class LoginFlowTests(TestCase):
     apps.accounts.login_view — see CLAUDE.md Authentication section."""
 
     def setUp(self):
-        self.viewer = User.objects.create_user(username='viewer1', password='correct-pw-123')
-        self.admin = User.objects.create_user(
+        self.viewer = make_user(username='viewer1', password='correct-pw-123')
+        self.admin = make_user(
             username='admin1', password='correct-pw-123', is_staff=True
         )
 
@@ -19,10 +20,12 @@ class LoginFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'account/login.html')
 
-    def test_self_signup_is_closed(self):
-        # No account_signup URL is wired in config/urls.py at all.
-        response = self.client.get('/accounts/signup/')
-        self.assertEqual(response.status_code, 404)
+    def test_allauth_signup_is_closed(self):
+        # allauth's own signup view is never wired; the only sign-up is the
+        # company sign-up (accounts:signup), tested in CompanySignupTests.
+        from django.urls import NoReverseMatch
+        with self.assertRaises(NoReverseMatch):
+            reverse('account_signup')
 
     def test_viewer_login_succeeds_and_gets_long_session(self):
         # The next request after login is what actually carries the
@@ -66,7 +69,7 @@ class LoginLockoutTests(TestCase):
     """django-axes should lock out repeated failed logins for one username."""
 
     def setUp(self):
-        User.objects.create_user(username='target', password='correct-pw-123')
+        make_user(username='target', password='correct-pw-123')
 
     def test_lockout_after_repeated_failures(self):
         login_url = reverse('account_login')
@@ -119,7 +122,7 @@ class GoogleAllowlistAdapterTests(TestCase):
         from allauth.core.exceptions import ImmediateHttpResponse
         from apps.accounts.adapters import AllowlistSocialAccountAdapter
 
-        User.objects.create_user(username='nonstaff', email='admin@example.com', password='x')
+        make_user(username='nonstaff', email='admin@example.com', password='x')
         sociallogin = self._sociallogin_for('admin@example.com')
         adapter = AllowlistSocialAccountAdapter()
         with self.assertRaises(ImmediateHttpResponse):
@@ -129,7 +132,7 @@ class GoogleAllowlistAdapterTests(TestCase):
     def test_links_allowlisted_staff_user_without_error(self):
         from apps.accounts.adapters import AllowlistSocialAccountAdapter
 
-        staff_user = User.objects.create_user(
+        staff_user = make_user(
             username='staffer', email='admin@example.com', password='x', is_staff=True
         )
         sociallogin = self._sociallogin_for('admin@example.com')
@@ -162,21 +165,21 @@ _MODEL_BACKEND = 'django.contrib.auth.backends.ModelBackend'
 
 
 def _make_carpenter(username='carp1', password='correct-pw-123'):
-    user = User.objects.create_user(username=username, password=password)
+    user = make_user(username=username, password=password)
     user.profile.role = UserProfile.ROLE_CARPENTER
     user.profile.save()
     return user
 
 
 def _make_admin(username='admin1'):
-    return User.objects.create_user(username=username, password='x', is_staff=True)
+    return make_user(username=username, password='x', is_staff=True)
 
 
 class UserProfileTests(TestCase):
 
     def test_profile_auto_created_from_is_staff(self):
-        viewer = User.objects.create_user(username='v', password='x')
-        admin = User.objects.create_user(username='a', password='x', is_staff=True)
+        viewer = make_user(username='v', password='x')
+        admin = make_user(username='a', password='x', is_staff=True)
         superuser = User.objects.create_superuser(username='s', password='x')
 
         self.assertEqual(viewer.profile.role, UserProfile.ROLE_VIEWER)
@@ -185,7 +188,7 @@ class UserProfileTests(TestCase):
         self.assertEqual(viewer.profile.language, 'en')
 
     def test_carpenter_role_forces_is_staff_off(self):
-        user = User.objects.create_user(username='u', password='x', is_staff=True)
+        user = make_user(username='u', password='x', is_staff=True)
         user.profile.role = UserProfile.ROLE_CARPENTER
         user.profile.save()
 
@@ -194,7 +197,7 @@ class UserProfileTests(TestCase):
         self.assertEqual(user.profile.role, UserProfile.ROLE_CARPENTER)
 
     def test_admin_role_sets_is_staff(self):
-        user = User.objects.create_user(username='u', password='x')
+        user = make_user(username='u', password='x')
         user.profile.role = UserProfile.ROLE_ADMIN
         user.profile.save()
 
@@ -224,8 +227,8 @@ class UserProfileTests(TestCase):
 
         migration = importlib.import_module('apps.accounts.migrations.0002_backfill_userprofiles')
 
-        staff = User.objects.create_user(username='staff', password='x', is_staff=True)
-        plain = User.objects.create_user(username='plain', password='x')
+        staff = make_user(username='staff', password='x', is_staff=True)
+        plain = make_user(username='plain', password='x')
         UserProfile.objects.all().delete()   # simulate users that pre-date the profile table
 
         migration.backfill_profiles(global_apps, None)
@@ -297,8 +300,8 @@ class CarpenterLockoutTests(TestCase):
         from apps.products.models import Product
         from apps.resources.models import Resource
 
-        product = Product.objects.create(product_name='Coffee Table', product_code='COFFEE-TABLE')
-        resource = Resource.objects.create(
+        product = Product.objects.create(company=tc(), product_name='Coffee Table', product_code='COFFEE-TABLE')
+        resource = Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', category='Carpentry Materials',
             unit='cft', rate=Decimal('1000'),
         )
@@ -344,7 +347,7 @@ class CarpenterLoginRedirectTests(TestCase):
         self.assertRedirects(response, reverse('carpenter:home'))
 
     def test_viewer_still_lands_on_dashboard(self):
-        User.objects.create_user(username='viewer1', password='correct-pw-123')
+        make_user(username='viewer1', password='correct-pw-123')
         response = self.client.post(
             reverse('account_login'),
             {'login': 'viewer1', 'password': 'correct-pw-123'},
@@ -358,8 +361,8 @@ class ViewerAccessUnchangedTests(TestCase):
     def setUp(self):
         from apps.products.models import Product
 
-        self.product = Product.objects.create(product_name='Coffee Table', product_code='COFFEE-TABLE')
-        self.viewer = User.objects.create_user(username='viewer1', password='x')
+        self.product = Product.objects.create(company=tc(), product_name='Coffee Table', product_code='COFFEE-TABLE')
+        self.viewer = make_user(username='viewer1', password='x')
         self.client.force_login(self.viewer, backend=_MODEL_BACKEND)
 
     def test_viewer_still_sees_read_only_pages(self):
@@ -393,7 +396,7 @@ class UserManagementRoleTests(TestCase):
         self.assertEqual(user.profile.language, 'ta')
 
     def test_admin_can_change_role(self):
-        other = User.objects.create_user(username='other', password='x')
+        other = make_user(username='other', password='x')
         self.client.post(reverse('accounts:user_edit', args=[other.pk]), {
             'username': 'other', 'role': 'admin', 'language': 'en', 'is_active': 'on',
         })

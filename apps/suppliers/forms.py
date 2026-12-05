@@ -35,3 +35,19 @@ class SupplierForm(forms.ModelForm):
             'gst_number':    'GST Number',
             'active':        'Active',
         }
+    def __init__(self, *args, company, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Tenant: names are unique per company (checked below, since
+        # `company` isn't a form field).
+        self.company = company
+        if self.instance.pk is None:
+            self.instance.company = company
+
+    def clean_supplier_name(self):
+        name = (self.cleaned_data.get('supplier_name') or '').strip()
+        clash = Supplier.objects.for_company(self.company).filter(
+            supplier_name__iexact=name,
+        ).exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise forms.ValidationError('A supplier with this name already exists.')
+        return name

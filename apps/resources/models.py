@@ -1,6 +1,7 @@
 # apps/resources/models.py
 
 from django.db import models
+from apps.core.tenancy import CompanyManager
 from decimal import Decimal
 
 # ── Canonical unit code -> full label ──────────────────────────────
@@ -57,7 +58,14 @@ class ResourceCategory(models.Model):
     Stores resource categories as database records.
     Administrators can add/rename/remove without code changes.
     """
-    name = models.CharField(max_length=100, unique=True)
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
+    name = models.CharField(max_length=100)
     sort_order = models.PositiveIntegerField(default=0)
     active = models.BooleanField(default=True)
     # material_type / default_unit REMOVED — wrong granularity,
@@ -67,12 +75,13 @@ class ResourceCategory(models.Model):
         ordering = ['sort_order', 'name']
         verbose_name = "Resource Category"
         verbose_name_plural = "Resource Categories"
+        unique_together = [['company', 'name']]
 
     def __str__(self):
         return self.name
     
     @classmethod
-    def get_available_names(cls):
+    def get_available_names(cls, company):
         """
         Every category name that should appear in a category dropdown:
         active ResourceCategory rows, PLUS any category name actually
@@ -87,11 +96,11 @@ class ResourceCategory(models.Model):
         values, making it impossible to pick an existing category for
         a new resource. Returns a sorted list of plain name strings.
         """
-        db_categories = cls.objects.filter(
+        db_categories = cls.objects.for_company(company).filter(
             active=True
         ).values_list('name', flat=True)
 
-        in_use_categories = Resource.objects.exclude(
+        in_use_categories = Resource.objects.for_company(company).exclude(
             category=''
         ).values_list('category', flat=True).distinct()
 
@@ -120,6 +129,13 @@ class Resource(models.Model):
         - Resources with suppliers → auto-use best available rate
         - User can override any time for business reasons
     """
+
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
 
     resource_name = models.CharField(max_length=255)
 
@@ -206,7 +222,7 @@ class Resource(models.Model):
         ordering = ['category', 'resource_name']
         verbose_name = "Resource"
         verbose_name_plural = "Resources"
-        unique_together = [['resource_name', 'category']]
+        unique_together = [['company', 'resource_name', 'category']]
 
     def __str__(self):
         return (

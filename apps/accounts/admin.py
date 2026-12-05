@@ -10,8 +10,8 @@ from .models import UserProfile
 class UserProfileInline(admin.StackedInline):
     model = UserProfile
     can_delete = False
-    fields = ['role', 'language']
-    verbose_name_plural = 'Role & Language'
+    fields = ['company', 'role', 'language']
+    verbose_name_plural = 'Company, Role & Language'
 
 
 # Re-register User with the profile inline. Note: Role is applied after
@@ -40,6 +40,6 @@ class UserAdmin(BaseUserAdmin):
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display  = ['user', 'role', 'language']
-    list_filter   = ['role', 'language']
+    list_display  = ['user', 'company', 'role', 'language']
+    list_filter   = ['company', 'role', 'language']
     search_fields = ['user__username']

@@ -18,7 +18,7 @@ A **Product Costing & Bill of Materials (BOM) Management System** built for furn
 - Bulk-import all data via Excel workbooks
 - Export cost sheets and full data workbooks to Excel
 
-**Target user:** Small-to-medium furniture manufacturer, internal staff only (no public access).
+**Target user:** Small-to-medium furniture manufacturers. **Multi-tenant:** each company (the first is Anna Furniture) has its own users and fully isolated data — see Multi-tenancy below.
 
 ---
 
@@ -77,7 +77,8 @@ bom_costing/
 ## Application Modules
 
 ### `apps.core`
-- **SystemConfig** — singleton model (pk=1). Stores `company_name` and `wood_divisor` (default 144). Call `SystemConfig.get_config()` everywhere.
+- **Company** — the tenant (`name` unique case-insensitive, `api_key`, `active`). See Multi-tenancy.
+- **SystemConfig** — one row per Company (OneToOne). Printed company details (`company_name`, address, state, GSTIN). Call `SystemConfig.get_config(company)`. Edited in-app at **Company Settings** (`core:company_settings`), which also manages quotation Markup Tiers.
 - **Dashboard view** — 6 clickable stat cards + recent products/resources tables.
 - **`decorators.py`** — `admin_required` decorator for staff-only views (see Permissions section).
 - **`custom_filters`** templatetag — `get_item` filter for dict lookups by variable key.
@@ -94,7 +95,7 @@ bom_costing/
 - Clone: copies product + all BOMItems + all WoodParts atomically.
 
 ### `apps.resources`
-- **ResourceCategory** — DB-managed, admin-editable.
+- **ResourceCategory** — DB-managed, per company. Created from the Resource form ("+ Add new category…") or by import.
 - **Resource** model: `resource_name`, `category`, `unit`, `rate`, `manual_override_rate`, `override_reason`, `active`.
 - Rate priority chain: override → preferred supplier → lowest supplier → master rate.
 - `effective_rate` and `effective_rate_source` properties.
@@ -162,7 +163,7 @@ def product_create(request): ...
 def product_create(request): ...
 ```
 
-**Only exception:** `carpenter:link_form` (public magic-link form, no login — see Carpenter Entry).
+**Only exceptions:** `carpenter:link_form` (public magic-link form, no login — see Carpenter Entry) and `accounts:signup` (public company sign-up — see Multi-tenancy).
 
 `apps/accounts/tests.py: CarpenterLockoutTests` walks the URL resolver and fails if any URL in the pre-existing app namespaces doesn't return 403 to a carpenter (GET and POST). When adding a **new app** that carpenters must not see, add its namespace to `BLOCKED_NAMESPACES` there. Carpenter-area views use `@carpenter_required` (carpenter + admin) instead.
 
@@ -179,10 +180,10 @@ Via Django admin → Users → edit user → check/uncheck "Staff status".
 1. **Cost is never stored.** `BOMItem.cost = quantity × resource.effective_rate`. Rate changes affect all products immediately.
 2. **Grand total = Standard BOM only.** WoodPart cost is already captured in BOM — adding both double-counts.
 3. **Soft delete products only.** Never hard-delete products.
-4. **Resource uniqueness** = `(resource_name, category)` pair.
-5. **Product code uniqueness** = among non-deleted products only.
+4. **Resource uniqueness** = `(company, resource_name, category)`.
+5. **Product code uniqueness** = per company, among non-deleted products only. All other names (Part, ResourceCategory, Supplier, quotation/invoice numbers) are also unique **per company**, never globally.
 6. **Preferred supplier auto-management**: first link → auto-preferred; remove preferred → auto-promote cheapest.
-7. **wood_divisor** — never hardcode 144. Always read from `SystemConfig.get_config()`.
+7. **wood_divisor** — no longer a setting (see `apps.bom.models._BUILTIN_DIVISOR`); custom formulas type their divisor literally.
 8. **Import is atomic** — any failure after validation rolls back the entire transaction.
 
 ---
@@ -265,6 +266,7 @@ Built-in formula by `resource.material_type` (used unless a per-line custom form
 
 - **Function-based views only.**
 - **`@login_required` on every view.** Mutating views also get `@admin_required` (below `@login_required`).
+- **Every query is company-scoped** — `X.objects.for_company(request.company)` / `company_object_or_404(...)`. See Multi-tenancy.
 - **POST-only for mutations.** Never GET for delete/toggle/link.
 - **Decimal for all money.**
 - **`transaction.atomic()`** for multi-model writes.
@@ -281,6 +283,7 @@ Built-in formula by `resource.material_type` (used unless a per-line custom form
 
 - **Run:** `python manage.py test apps.accounts.tests apps.core.tests apps.imports.tests apps.bom.tests apps.products.tests apps.resources.tests apps.suppliers.tests apps.costing.tests apps.carpenter.tests` (full dotted paths on Windows)
 - Security-critical: `apps.accounts.tests.CarpenterLockoutTests` — every pre-existing URL returns 403 to a carpenter. Never weaken or skip it.
+- Security-critical: `apps.core.tests.TenantIsolationSweepTests` (+ the other Tenant* tests) — no cross-company access. Never weaken or skip it.
 - Known stale tests (6, pre-date the Carpenter work): `products.ProductListPaginationTests` ×2, `suppliers.SupplierViewsTests` ×2 log in as non-staff against now admin-only views; `resources.ResourceFormFormulaExpressionTests` ×2 test a removed formula field.
 - Add tests alongside new features, especially cost calculation changes.
 
@@ -415,6 +418,26 @@ sudo chown -R 70:70 /data/coolify/databases/<db-uuid>                # db dirs �
 Watch for this same pattern if new databases/apps are added later. Also: `santosh` must be in the `docker` group (`sudo usermod -aG docker santosh`) for Coolify's server validation to pass.
 
 ---
+
+## Multi-tenancy
+
+One deployment, many companies. **No company may ever see or change another's data** — treat a missing scope as a security bug.
+
+- **`apps.core.models.Company`** is the tenant. Root models carry a non-null `company` FK and use `CompanyManager`: Product, Resource, ResourceCategory, Part, Supplier, ImportLog, BOMSubmission, Customer, Quotation, Invoice, MarkupTier, TallyLedgerMapping. Children are scoped through their parent (BOMItem/WoodPart → `product__company`, ResourceSupplier → `resource__company`, SubmissionLine/Finding → `submission__company`, quotation/invoice items → parent).
+- **`UserProfile.company`** — every user belongs to exactly one company (null only for platform superusers). **`apps.core.middleware.CompanyMiddleware`** sets `request.company`; a logged-in user with no (active) company gets 403 everywhere except logout / Django admin (superusers).
+- **Scoping is explicit** (`apps/core/tenancy.py`) — no thread-local magic:
+  - lists: `Product.objects.for_company(request.company)`
+  - single objects: `company_object_or_404(Product, request.company, pk=pk)` → another company's id is a **404**
+  - children: `get_object_or_404(BOMItem, pk=pk, product__company=request.company)`
+  - creates: always set `company=request.company`
+  - forms take `company=` (`ResourceForm`, `SupplierForm`, `CustomerForm`, `QuotationItemForm` via `form_kwargs`) — they scope choice querysets and check per-company uniqueness in `clean()` (ModelForm skips constraints involving fields not on the form).
+  - services take the company explicitly: `clean_bom_line/clean_dimension_line(..., company=)`, `reviewer.review(..., company=)`, `product_profiles(company)`, `reviewer_llm.ai_findings(..., company=)`, `assistant.draft_to_lines(draft, company)`, every import `validate_*/import_*(path, company)` (`import_workbook`/`import_single_sheet` use `log.company`), `generate_quotation_number(company)`, `calculate_line_tax(..., company=)`, `Product.active_products(company)`, `_generate_unique_product_code(name, company)`, `ResourceCategory.get_available_names(company)`.
+- **Public carpenter link** has no user: the tenant is `submission.company` (BOMSubmission has its own FK because open links have `product=None`). Inactive company → 404.
+- **Sign-up:** `/accounts/signup/` (`accounts:signup`, public, linked from the login page) creates a Company + SystemConfig + its first Admin and logs them in. The new company starts **completely empty** (no categories either — the Resource form has "+ Add new category…"). Usernames stay globally unique (one login page). Throttled to 5 sign-ups/IP/hour (cache-based).
+- **Django admin is platform-superuser only** (`admin.site.has_permission` in `config/urls.py`) — it shows every company. Company admins (`is_staff`) use the app UI (Users, Company Settings).
+- **API:** `/api/products/<code>/cost/` — the `X-API-Key` must match a `Company.api_key`; lookups are limited to that company. Anna Furniture's key was copied from `EXTERNAL_API_KEY` by migration `core.0006`.
+- **Migrations:** `core.0005/0006` create Company and seed **Anna Furniture**; each app's next migration adds a nullable FK + backfills to it (`apps/core/migration_utils.backfill_company`), the one after makes it non-null and switches uniqueness to per-company (the old global product-code partial index is dropped).
+- **Tests:** create data via `apps/core/testing.py` (`tc()`, `make_company()`, `make_user()`). `apps/core/tests.py: TenantIsolationSweepTests` walks every app URL as Company B's admin using Company A's ids (GET+POST must 404/405 and leave A unchanged) and checks no page/export leaks A's names; also public-link, API, Django-admin, import and sign-up tests. **Never weaken or skip them**; a new app with company data must be added to its `NAMESPACES`.
 
 ## Important Warnings
 

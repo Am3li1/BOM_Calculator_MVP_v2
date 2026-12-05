@@ -1,7 +1,9 @@
 # apps/quotations/views.py
 from decimal import Decimal
 
-from django.shortcuts import render, redirect, get_object_or_404
+from django.shortcuts import render, redirect
+
+from apps.core.tenancy import company_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.http import JsonResponse, request
@@ -26,7 +28,7 @@ from .services import calculate_line_tax, get_product_base_cost, generate_quotat
 @login_required
 @not_carpenter
 def quotation_list(request):
-    quotations = Quotation.objects.select_related('customer').order_by('-created_at')
+    quotations = Quotation.objects.for_company(request.company).select_related('customer').order_by('-created_at')
 
     search = request.GET.get('search', '').strip()
     if search:
@@ -54,15 +56,15 @@ def quotation_list(request):
 @login_required
 @not_carpenter
 def quotation_detail(request, pk):
-    quotation = get_object_or_404(
-        Quotation.objects.select_related('customer').prefetch_related('items__product'),
+    quotation = company_object_or_404(
+        Quotation.objects.select_related('customer').prefetch_related('items__product'), request.company,
         pk=pk
     )
     return render(request, 'quotations/detail.html', {
         'page_title': f'Quotation {quotation.quotation_number}',
         'quotation': quotation,
         'tax_summary': quotation.tax_summary,
-        'company': SystemConfig.get_config(),
+        'company': SystemConfig.get_config(request.company),
     })
 
 
@@ -73,7 +75,7 @@ def quotation_detail(request, pk):
 @login_required
 @not_carpenter
 def customer_list(request):
-    customers = Customer.objects.filter(active=True).order_by('name')
+    customers = Customer.objects.for_company(request.company).filter(active=True).order_by('name')
 
     search = request.GET.get('search', '').strip()
     if search:
@@ -94,14 +96,14 @@ def customer_list(request):
 @admin_required
 def customer_create(request):
     if request.method == 'POST':
-        form = CustomerForm(request.POST)
+        form = CustomerForm(request.POST, company=request.company)
         if form.is_valid():
             customer = form.save()
             messages.success(request, f'Customer "{customer.name}" added.')
             next_url = request.POST.get('next') or 'quotations:customer_list'
             return redirect(next_url)
     else:
-        form = CustomerForm()
+        form = CustomerForm(company=request.company)
 
     return render(request, 'quotations/customer_form.html', {
         'page_title': 'Add Customer',
@@ -118,7 +120,7 @@ def customer_search_json(request):
     quotation_create form, mirroring the WoodPart resource combobox
     pattern (vanilla JS, no framework).
     """
-    customers = Customer.objects.filter(active=True).values(
+    customers = Customer.objects.for_company(request.company).filter(active=True).values(
         'id', 'name', 'phone_number', 'state', 'gst_number'
     ).order_by('name')
     return JsonResponse(list(customers), safe=False)
@@ -133,7 +135,7 @@ def product_cost_json(request, pk):
     product row is picked — the authoritative values are recalculated
     and snapshotted server-side on save, this is display-only.
     """
-    product = get_object_or_404(Product, pk=pk)
+    product = company_object_or_404(Product, request.company, pk=pk)
     base_cost = get_product_base_cost(product)
     return JsonResponse({
         'base_cost': str(base_cost),
@@ -152,13 +154,14 @@ def product_cost_json(request, pk):
 def quotation_create(request):
     if request.method == 'POST':
         customer_id = request.POST.get('customer')
-        customer = get_object_or_404(Customer, pk=customer_id) if customer_id else None
-        formset = QuotationItemFormSet(request.POST, instance=Quotation())
+        customer = company_object_or_404(Customer, request.company, pk=customer_id) if customer_id else None
+        formset = QuotationItemFormSet(request.POST, instance=Quotation(), form_kwargs={'company': request.company})
 
         if customer and formset.is_valid():
             with transaction.atomic():
                 quotation = Quotation.objects.create(
-                    quotation_number=generate_quotation_number(),
+                    company=request.company,
+                    quotation_number=generate_quotation_number(request.company),
                     customer=customer,
                     created_by=request.user,
                     status='draft',
@@ -187,6 +190,7 @@ def quotation_create(request):
                         quantity=item.quantity,
                         gst_rate=product.gst_rate,
                         customer_state=customer.state,
+                        company=request.company,
                     )
 
                     item.quotation = quotation
@@ -225,15 +229,15 @@ def quotation_create(request):
             if not formset.is_valid():
                 messages.error(request, 'Please fix the errors in the product lines below.')
     else:
-        formset = QuotationItemFormSet(instance=Quotation())
+        formset = QuotationItemFormSet(instance=Quotation(), form_kwargs={'company': request.company})
 
     return render(request, 'quotations/quotation_form.html', {
         'page_title': 'New Quotation',
         'formset': formset,
-        'customers': Customer.objects.filter(active=True).order_by('name'),
-        'products': Product.objects.filter(active=True, is_deleted=False).order_by('product_name'),
-        'company_state': SystemConfig.get_config().company_state,
-        'markup_tiers': list(MarkupTier.objects.filter(active=True).values('pk', 'percentage')),
+        'customers': Customer.objects.for_company(request.company).filter(active=True).order_by('name'),
+        'products': Product.objects.for_company(request.company).filter(active=True, is_deleted=False).order_by('product_name'),
+        'company_state': SystemConfig.get_config(request.company).company_state,
+        'markup_tiers': list(MarkupTier.objects.for_company(request.company).filter(active=True).values('pk', 'percentage')),
         'india_states': INDIA_STATES,
     })
 
@@ -242,7 +246,7 @@ def quotation_create(request):
 @not_carpenter
 @admin_required
 def quotation_update_status(request, pk):
-    quotation = get_object_or_404(Quotation, pk=pk)
+    quotation = company_object_or_404(Quotation, request.company, pk=pk)
 
     if request.method == 'POST':
         new_status = request.POST.get('status')
@@ -269,8 +273,8 @@ def quotation_pdf(request, pk):
     from django.http import HttpResponse
     from .pdf import generate_quotation_pdf  # separate module — see next message
 
-    quotation = get_object_or_404(
-        Quotation.objects.select_related('customer').prefetch_related('items__product'),
+    quotation = company_object_or_404(
+        Quotation.objects.select_related('customer').prefetch_related('items__product'), request.company,
         pk=pk
     )
 
@@ -283,7 +287,7 @@ def quotation_pdf(request, pk):
 @not_carpenter
 @admin_required
 def quotation_edit(request, pk):
-    quotation = get_object_or_404(Quotation, pk=pk)
+    quotation = company_object_or_404(Quotation, request.company, pk=pk)
 
     if quotation.status == 'accepted':
         messages.error(request, "Accepted quotations are locked and can't be edited.")
@@ -295,8 +299,8 @@ def quotation_edit(request, pk):
 
     if request.method == 'POST':
         customer_id = request.POST.get('customer')
-        customer = get_object_or_404(Customer, pk=customer_id) if customer_id else None
-        formset = QuotationItemFormSet(request.POST, instance=quotation)
+        customer = company_object_or_404(Customer, request.company, pk=customer_id) if customer_id else None
+        formset = QuotationItemFormSet(request.POST, instance=quotation, form_kwargs={'company': request.company})
 
         if customer and formset.is_valid():
             with transaction.atomic():
@@ -321,6 +325,7 @@ def quotation_edit(request, pk):
                         base_cost=base_cost, markup_percent=markup_percent,
                         quantity=item.quantity, gst_rate=product.gst_rate,
                         customer_state=customer.state,
+                        company=request.company,
                     )
 
                     item.quotation = quotation
@@ -361,16 +366,16 @@ def quotation_edit(request, pk):
             if not formset.is_valid():
                 messages.error(request, 'Please fix the errors in the product lines below.')
     else:
-        formset = QuotationItemFormSet(instance=quotation)
+        formset = QuotationItemFormSet(instance=quotation, form_kwargs={'company': request.company})
 
     return render(request, 'quotations/quotation_form.html', {
         'page_title': f'Edit {quotation.quotation_number}',
         'quotation': quotation,
         'formset': formset,
-        'customers': Customer.objects.filter(active=True).order_by('name'),
-        'products': Product.objects.filter(active=True, is_deleted=False).order_by('product_name'),
-        'company_state': SystemConfig.get_config().company_state,
-        'markup_tiers': list(MarkupTier.objects.filter(active=True).values('pk', 'percentage')),
+        'customers': Customer.objects.for_company(request.company).filter(active=True).order_by('name'),
+        'products': Product.objects.for_company(request.company).filter(active=True, is_deleted=False).order_by('product_name'),
+        'company_state': SystemConfig.get_config(request.company).company_state,
+        'markup_tiers': list(MarkupTier.objects.for_company(request.company).filter(active=True).values('pk', 'percentage')),
         'india_states': INDIA_STATES,
     })
 
@@ -379,7 +384,7 @@ def quotation_edit(request, pk):
 @not_carpenter
 @admin_required
 def quotation_delete(request, pk):
-    quotation = get_object_or_404(Quotation, pk=pk)
+    quotation = company_object_or_404(Quotation, request.company, pk=pk)
 
     if quotation.status == 'accepted':
         messages.error(request, "Accepted quotations are locked and can't be deleted.")
@@ -407,7 +412,7 @@ def quotation_convert_to_invoice(request, pk):
     the quotation, and vice versa). Only runs once — a quotation can only
     ever produce one invoice (OneToOneField).
     """
-    quotation = get_object_or_404(Quotation, pk=pk)
+    quotation = company_object_or_404(Quotation, request.company, pk=pk)
 
     if quotation.status != 'accepted':
         messages.error(request, "Only accepted quotations can be converted to an invoice.")
@@ -420,7 +425,8 @@ def quotation_convert_to_invoice(request, pk):
     if request.method == 'POST':
         with transaction.atomic():
             invoice = Invoice.objects.create(
-                invoice_number=generate_invoice_number(),
+                company=request.company,
+                invoice_number=generate_invoice_number(request.company),
                 quotation=quotation,
                 created_by=request.user,
                 status='draft',
@@ -464,7 +470,7 @@ def quotation_convert_to_invoice(request, pk):
 @login_required
 @not_carpenter
 def invoice_list(request):
-    invoices = Invoice.objects.select_related('quotation__customer').order_by('-created_at')
+    invoices = Invoice.objects.for_company(request.company).select_related('quotation__customer').order_by('-created_at')
 
     search = request.GET.get('search', '').strip()
     if search:
@@ -492,15 +498,15 @@ def invoice_list(request):
 @login_required
 @not_carpenter
 def invoice_detail(request, pk):
-    invoice = get_object_or_404(
-        Invoice.objects.select_related('quotation__customer').prefetch_related('items__product'),
+    invoice = company_object_or_404(
+        Invoice.objects.select_related('quotation__customer').prefetch_related('items__product'), request.company,
         pk=pk
     )
     return render(request, 'quotations/invoice_detail.html', {
         'page_title': f'Invoice {invoice.invoice_number}',
         'invoice': invoice,
         'tax_summary': invoice.tax_summary,
-        'company': SystemConfig.get_config(),
+        'company': SystemConfig.get_config(request.company),
     })
 
 
@@ -513,7 +519,7 @@ def invoice_edit(request, pk):
     line items — items are a fixed snapshot of the quotation at
     conversion time (per product decision). Only notes are editable here.
     """
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = company_object_or_404(Invoice, request.company, pk=pk)
 
     if invoice.status != 'draft':
         messages.error(request, "Only draft invoices can be edited.")
@@ -539,7 +545,7 @@ def invoice_finalize(request, pk):
     One-way lock. No un-finalize path — GST invoice numbers must be
     gap-free and immutable once issued.
     """
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = company_object_or_404(Invoice, request.company, pk=pk)
 
     if invoice.status != 'draft':
         messages.error(request, "Only draft invoices can be finalized.")
@@ -559,7 +565,7 @@ def invoice_finalize(request, pk):
 @not_carpenter
 @admin_required
 def invoice_delete(request, pk):
-    invoice = get_object_or_404(Invoice, pk=pk)
+    invoice = company_object_or_404(Invoice, request.company, pk=pk)
 
     if invoice.status != 'draft':
         messages.error(request, "Only draft invoices can be deleted.")
@@ -580,8 +586,8 @@ def invoice_pdf(request, pk):
     from django.http import HttpResponse
     from .pdf import generate_invoice_pdf
 
-    invoice = get_object_or_404(
-        Invoice.objects.select_related('quotation__customer').prefetch_related('items__product'),
+    invoice = company_object_or_404(
+        Invoice.objects.select_related('quotation__customer').prefetch_related('items__product'), request.company,
         pk=pk
     )
 

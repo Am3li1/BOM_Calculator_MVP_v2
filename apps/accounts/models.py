@@ -37,6 +37,12 @@ class UserProfile(models.Model):
         on_delete=models.CASCADE,
         related_name='profile',
     )
+    # The user's tenant. Null only for platform superusers, who have no
+    # company and can reach nothing but the Django admin.
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='profiles',
+    )
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=ROLE_VIEWER)
     language = models.CharField(max_length=5, choices=LANGUAGE_CHOICES, default='en')
 

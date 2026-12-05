@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
+from apps.core.tenancy import CompanyManager
 from django.utils import timezone
 
 
@@ -54,6 +55,13 @@ class BOMSubmission(models.Model):
     ]
 
     DEFAULT_EXPIRY_DAYS = 7
+
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
 
     product = models.ForeignKey(
         'products.Product',

@@ -1,6 +1,8 @@
 # apps/resources/views.py
 
-from django.shortcuts import render, redirect, get_object_or_404
+from django.shortcuts import render, redirect
+
+from apps.core.tenancy import company_object_or_404
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from apps.core.decorators import admin_required, not_carpenter
@@ -19,7 +21,7 @@ def resource_list(request):
     """
     Shows all resources in a searchable, filterable table.
     """
-    resources = Resource.objects.all()
+    resources = Resource.objects.for_company(request.company)
 
     # ── Search ──────────────────────────────────────────────────────
     search_query = request.GET.get('search', '').strip()
@@ -66,7 +68,7 @@ def resource_list(request):
     next_sort = 'name_desc' if sort == 'name_asc' else 'name_asc'
 
     # ── Categories from database (not hardcoded) ─────────────────────
-    all_categories = ResourceCategory.get_available_names()
+    all_categories = ResourceCategory.get_available_names(request.company)
 
     paginator = Paginator(resources, 25)
     page_obj  = paginator.get_page(request.GET.get('page'))
@@ -100,10 +102,10 @@ def resource_create(request):
     # category already in use on a Resource). The old version only
     # queried ResourceCategory, so the dropdown could be empty even
     # when 100+ resources already had real categories.
-    categories = ResourceCategory.get_available_names()
+    categories = ResourceCategory.get_available_names(request.company)
 
     if request.method == 'POST':
-        form = ResourceForm(request.POST, categories=categories)
+        form = ResourceForm(request.POST, company=request.company, categories=categories)
         if form.is_valid():
             resource = form.save()
             messages.success(
@@ -114,7 +116,7 @@ def resource_create(request):
         else:
             messages.error(request, 'Please fix the errors below.')
     else:
-        form = ResourceForm(categories=categories)
+        form = ResourceForm(company=request.company, categories=categories)
 
     return render(request, 'resources/form.html', {
         'page_title': 'Add Resource',
@@ -133,14 +135,15 @@ def resource_edit(request, pk):
     GET  → shows form pre-filled with existing data
     POST → validates and saves changes
     """
-    resource = get_object_or_404(Resource, pk=pk)
+    resource = company_object_or_404(Resource, request.company, pk=pk)
 
-    categories = ResourceCategory.get_available_names()
+    categories = ResourceCategory.get_available_names(request.company)
 
     if request.method == 'POST':
         form = ResourceForm(
             request.POST,
             instance=resource,
+            company=request.company,
             categories=categories
         )
         if form.is_valid():
@@ -153,7 +156,7 @@ def resource_edit(request, pk):
         else:
             messages.error(request, 'Please fix the errors below.')
     else:
-        form = ResourceForm(instance=resource, categories=categories)
+        form = ResourceForm(instance=resource, company=request.company, categories=categories)
 
     return render(request, 'resources/form.html', {
         'page_title': f'Edit — {resource.resource_name}',
@@ -172,7 +175,7 @@ def resource_toggle_active(request, pk):
     """
     Toggles a resource between active and inactive.
     """
-    resource = get_object_or_404(Resource, pk=pk)
+    resource = company_object_or_404(Resource, request.company, pk=pk)
 
     if request.method == 'POST':
         resource.active = not resource.active
@@ -201,7 +204,7 @@ def resource_delete(request, pk):
     """
     from apps.bom.models import BOMItem, WoodPart
 
-    resource = get_object_or_404(Resource, pk=pk)
+    resource = company_object_or_404(Resource, request.company, pk=pk)
 
     # Check if this resource is referenced anywhere
     bom_count  = BOMItem.objects.filter(resource=resource).count()
@@ -257,7 +260,7 @@ def resource_detail(request, pk):
     from apps.suppliers.models import Supplier, ResourceSupplier
     from decimal import Decimal
 
-    resource = get_object_or_404(Resource, pk=pk)
+    resource = company_object_or_404(Resource, request.company, pk=pk)
 
     linked_suppliers = ResourceSupplier.objects.filter(
         resource=resource
@@ -266,7 +269,7 @@ def resource_detail(request, pk):
     linked_supplier_ids = linked_suppliers.values_list(
         'supplier_id', flat=True
     )
-    available_suppliers = Supplier.objects.filter(
+    available_suppliers = Supplier.objects.for_company(request.company).filter(
         active=True
     ).exclude(id__in=linked_supplier_ids)
 
@@ -310,7 +313,7 @@ def resource_set_override(request, pk):
     POST with blank rate   → clears the override
                              (reverts to automatic supplier pricing)
     """
-    resource = get_object_or_404(Resource, pk=pk)
+    resource = company_object_or_404(Resource, request.company, pk=pk)
 
     if request.method == 'POST':
         override_rate   = request.POST.get('manual_override_rate', '').strip()

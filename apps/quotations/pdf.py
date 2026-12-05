@@ -22,7 +22,7 @@ def generate_quotation_pdf(quotation):
     rows — never recalculates from live product/resource data, since a
     sent quotation must not change if rates move later.
     """
-    config = SystemConfig.get_config()
+    config = SystemConfig.get_config(quotation.company)
     customer = quotation.customer
 
     buffer = io.BytesIO()
@@ -157,7 +157,7 @@ def generate_invoice_pdf(invoice):
     generated legal document (invoice) should never depend on a fragile
     getattr() shim over the source model.
     """
-    config = SystemConfig.get_config()
+    config = SystemConfig.get_config(invoice.company)
     customer = invoice.customer
 
     buffer = io.BytesIO()

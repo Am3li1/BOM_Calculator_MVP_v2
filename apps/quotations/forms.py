@@ -21,6 +21,11 @@ class CustomerForm(forms.ModelForm):
             'tally_ledger_name': forms.TextInput(attrs={'class': 'form-control'}),
         }
 
+    def __init__(self, *args, company, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk is None:
+            self.instance.company = company
+
     def clean_gst_number(self):
         gstin = self.cleaned_data['gst_number'].strip().upper()
         if len(gstin) != 15:
@@ -42,9 +47,13 @@ class QuotationItemForm(forms.ModelForm):
             'markup_tier': forms.Select(attrs={'class': 'form-select markup-tier-select'}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, company, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['markup_tier'].queryset = MarkupTier.objects.filter(active=True)
+        # Tenant: only this company's products and markup tiers can be
+        # picked (a posted id from another company fails validation).
+        from apps.products.models import Product
+        self.fields['product'].queryset = Product.objects.for_company(company).filter(is_deleted=False)
+        self.fields['markup_tier'].queryset = MarkupTier.objects.for_company(company).filter(active=True)
 
 
 # Formset for adding multiple product lines to one quotation.

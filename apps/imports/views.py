@@ -4,7 +4,9 @@ import os
 import shutil
 import tempfile
 
-from django.shortcuts import render, redirect, get_object_or_404
+from django.shortcuts import render, redirect
+
+from apps.core.tenancy import company_object_or_404
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from apps.core.decorators import admin_required, not_carpenter
@@ -18,7 +20,7 @@ from .services import validate_workbook, import_workbook
 @not_carpenter
 @admin_required
 def upload(request):
-    recent_logs = ImportLog.objects.order_by('-created_at')[:10]
+    recent_logs = ImportLog.objects.for_company(request.company).order_by('-created_at')[:10]
 
     sheets_info = [
         ('Resource',      'Materials, rates, categories'),
@@ -49,6 +51,7 @@ def upload(request):
         # ── Create log record immediately ────────────────────────
         # This records EVERY attempt including validation failures
         log = ImportLog.objects.create(
+            company=request.company,
             file_name=uploaded_file.name,
             uploaded_by=request.user,
             status='pending',
@@ -63,7 +66,7 @@ def upload(request):
 
         try:
             # ── Phase 1: Validate ────────────────────────────────
-            validation = validate_workbook(tmp_path)
+            validation = validate_workbook(tmp_path, request.company)
 
             if not validation['valid']:
                 # Record the validation failure in the log
@@ -112,7 +115,7 @@ def upload(request):
 @not_carpenter
 @admin_required
 def import_result(request, pk):
-    log = get_object_or_404(ImportLog, pk=pk)
+    log = company_object_or_404(ImportLog, request.company, pk=pk)
 
     errors = []
     if log.error_log:
@@ -135,7 +138,7 @@ def import_result(request, pk):
 @not_carpenter
 @admin_required
 def import_history(request):
-    logs = ImportLog.objects.order_by('-created_at')
+    logs = ImportLog.objects.for_company(request.company).order_by('-created_at')
 
     paginator = Paginator(logs, 20)
     page_obj  = paginator.get_page(request.GET.get('page'))
@@ -175,6 +178,7 @@ def upload_sheet(request, sheet_key):
 
         # Create log immediately
         log = ImportLog.objects.create(
+            company=request.company,
             file_name=uploaded_file.name,
             uploaded_by=request.user,
             status='pending',
@@ -187,7 +191,7 @@ def upload_sheet(request, sheet_key):
             tmp_path = tmp.name
 
         try:
-            validation = validate_single_sheet(tmp_path, sheet_key)
+            validation = validate_single_sheet(tmp_path, sheet_key, request.company)
 
             if not validation['valid']:
                 error_lines = [

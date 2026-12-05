@@ -2,6 +2,7 @@
 from decimal import Decimal
 from apps.core.units import to_inches, to_feet
 from django.db import models
+from apps.core.tenancy import CompanyManager
 from apps.products.models import Product
 from apps.resources.models import Resource
 
@@ -21,7 +22,14 @@ class Part(models.Model):
     standalone CRUD page. Managed via the Parts sheet import
     and inline from the WoodPart add/edit forms.
     """
-    name = models.CharField(max_length=200, unique=True)
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
+    name = models.CharField(max_length=200)
 
     # Tamil display layer — `name` stays the English canonical value.
     # See apps.core.search.search_by_name.
@@ -39,6 +47,7 @@ class Part(models.Model):
 
     class Meta:
         ordering = ['name']
+        unique_together = [['company', 'name']]
 
     def __str__(self):
         return self.name

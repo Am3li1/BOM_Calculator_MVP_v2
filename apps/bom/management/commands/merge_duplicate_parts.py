@@ -5,13 +5,15 @@ from apps.bom.models import Part, WoodPart
 
 
 class Command(BaseCommand):
-    help = "Merges Part rows that differ only by case/whitespace, per product."
+    help = "Merges Part rows that differ only by case/whitespace, per company."
 
     def handle(self, *args, **options):
         with transaction.atomic():
-            for product_id in Part.objects.values_list('product_id', flat=True).distinct():
+            # Parts are per company (Part.product no longer exists), so
+            # duplicates are only ever merged within one company.
+            for company_id in Part.objects.values_list('company_id', flat=True).distinct():
                 seen = {}  # normalized_name -> canonical Part
-                for part in Part.objects.filter(product_id=product_id).order_by('pk'):
+                for part in Part.objects.filter(company_id=company_id).order_by('pk'):
                     key = part.name.strip().lower()
                     if key not in seen:
                         seen[key] = part

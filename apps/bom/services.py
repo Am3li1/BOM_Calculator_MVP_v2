@@ -33,9 +33,10 @@ def _decimal(value, label, required=True, allow_zero=False):
     return number
 
 
-def _resource(resource_id):
+def _resource(resource_id, company):
+    # Tenant-scoped: another company's resource id is "not in the list".
     try:
-        return Resource.objects.get(pk=int(resource_id), active=True)
+        return Resource.objects.for_company(company).get(pk=int(resource_id), active=True)
     except (Resource.DoesNotExist, TypeError, ValueError):
         raise LineError('Please choose a material from the list.')
 
@@ -63,18 +64,18 @@ def sheet_feet(value, unit):
         return value
 
 
-def clean_bom_line(resource_id, quantity):
+def clean_bom_line(resource_id, quantity, *, company):
     """Standard BOM line → {'type': 'bom', 'resource', 'quantity'}."""
     return {
         'type': 'bom',
-        'resource': _resource(resource_id),
+        'resource': _resource(resource_id, company),
         'quantity': _decimal(quantity, 'Quantity'),
     }
 
 
 def clean_dimension_line(resource_id, part_name, width, breadth, length, pieces,
                          height=None, width_unit='in', breadth_unit='in',
-                         height_unit='in', length_unit='in'):
+                         height_unit='in', length_unit='in', *, company):
     """Dimension line → dict with the same fields as WoodPart."""
     part_name = ' '.join((part_name or '').split())
     if not part_name:
@@ -86,7 +87,7 @@ def clean_dimension_line(resource_id, part_name, width, breadth, length, pieces,
     if pieces < 1:
         raise LineError('Pieces must be at least 1.')
 
-    resource = _resource(resource_id)
+    resource = _resource(resource_id, company)
     # Sheet materials (plywood / MDF) are two-dimensional — Width × Length,
     # always in feet. Breadth is never asked for and is stored as 0.
     if resource.material_type == 'sheet':
@@ -147,7 +148,7 @@ def apply_lines(product, lines):
             else:
                 bom_updated += 1
         else:
-            part_obj, _ = Part.objects.get_or_create(name=line['part_name'])
+            part_obj, _ = Part.objects.get_or_create(company=product.company, name=line['part_name'])
             WoodPart.objects.create(
                 product=product,
                 resource=line['resource'],

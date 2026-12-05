@@ -72,6 +72,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'allauth.account.middleware.AccountMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    # Sets request.company (the user's tenant) — see CLAUDE.md "Multi-tenancy".
+    'apps.core.middleware.CompanyMiddleware',
     'apps.accounts.middleware.SessionAgeByRoleMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # django-axes must be last so it sees the final response of every

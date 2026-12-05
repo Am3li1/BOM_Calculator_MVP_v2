@@ -11,12 +11,13 @@ from apps.products.models import Product
 from apps.resources.models import Resource
 
 from .models import BOMSubmission, SubmissionLine
+from apps.core.testing import make_company, make_user, tc  # noqa: F401
 
 _MODEL_BACKEND = 'django.contrib.auth.backends.ModelBackend'
 
 
 def _make_admin(username='admin1'):
-    return User.objects.create_user(username=username, password='x', is_staff=True)
+    return make_user(username=username, password='x', is_staff=True)
 
 
 # The AI reviewer must never call a real LLM from tests (a developer's
@@ -26,17 +27,17 @@ class _SubmissionFixtures(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.product = Product.objects.create(product_code='TABLE-01', product_name='Coffee Table')
-        cls.teak = Resource.objects.create(
+        cls.product = Product.objects.create(company=tc(), product_code='TABLE-01', product_name='Coffee Table')
+        cls.teak = Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', name_ta='தேக்கு', category='Carpentry Materials',
             material_type='solid_wood', unit='cft', rate=Decimal('4321.99'),
         )
-        cls.hinge = Resource.objects.create(
+        cls.hinge = Resource.objects.create(company=tc(), 
             resource_name='Hinge', category='Hardware', unit='nos', rate=Decimal('87.65'),
         )
 
     def _submission(self, **kwargs):
-        return BOMSubmission.objects.create(product=self.product, **kwargs)
+        return BOMSubmission.objects.create(company=tc(), product=self.product, **kwargs)
 
     def _link(self, submission):
         return reverse('carpenter:link_form', kwargs={'token': submission.token})
@@ -82,7 +83,7 @@ class MagicLinkFormTests(_SubmissionFixtures):
         self.assertNotIn('effective_rate', content)
 
     def test_form_offers_existing_part_names(self):
-        Part.objects.create(name='Table Top', name_ta='மேசை மேல்', aliases='Top')
+        Part.objects.create(company=tc(), name='Table Top', name_ta='மேசை மேல்', aliases='Top')
         response = self.client.get(self._link(self._submission()))
         self.assertEqual(
             response.context['part_options'],
@@ -336,7 +337,7 @@ class SubmissionReviewTests(_SubmissionFixtures):
 
     def test_viewer_cannot_review(self):
         submission = self._pending()
-        viewer = User.objects.create_user(username='viewer1', password='x')
+        viewer = make_user(username='viewer1', password='x')
         self.client.force_login(viewer, backend=_MODEL_BACKEND)
         for url in (reverse('bom:submission_list'),
                     reverse('bom:submission_detail', args=[submission.pk]),
@@ -359,7 +360,7 @@ class ProductLibraryAndNewProductTests(_SubmissionFixtures):
         Product.objects.filter(pk=self.product.pk).update(hsn_code='9403', gst_rate=Decimal('12.00'))
 
     def _open_submission(self, **kwargs):
-        return BOMSubmission.objects.create(product=None, **kwargs)
+        return BOMSubmission.objects.create(company=tc(), product=None, **kwargs)
 
     def test_library_lists_products_with_quantities_but_no_rates(self):
         response = self.client.get(self._link(self._open_submission()))
@@ -377,8 +378,8 @@ class ProductLibraryAndNewProductTests(_SubmissionFixtures):
         self.assertNotIn('"rate"', content)
 
     def test_library_leaves_out_empty_deleted_and_inactive(self):
-        Product.objects.create(product_code='EMPTY', product_name='Empty Shelf')
-        gone = Product.objects.create(product_code='GONE', product_name='Old Bed', is_deleted=True)
+        Product.objects.create(company=tc(), product_code='EMPTY', product_name='Empty Shelf')
+        gone = Product.objects.create(company=tc(), product_code='GONE', product_name='Old Bed', is_deleted=True)
         BOMItem.objects.create(product=gone, resource=self.hinge, quantity=1)
         self.hinge.active = False
         self.hinge.save()
@@ -478,11 +479,11 @@ class AIReviewFormTests(_SubmissionFixtures):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        cls.screw = Resource.objects.create(
+        cls.screw = Resource.objects.create(company=tc(), 
             resource_name='Screw', category='Hardware', unit='nos', rate=Decimal('2.34'),
         )
         for i in (1, 2):
-            p = Product.objects.create(product_code=f'CT-{i}', product_name=f'Coffee Table {i}')
+            p = Product.objects.create(company=tc(), product_code=f'CT-{i}', product_name=f'Coffee Table {i}')
             BOMItem.objects.create(product=p, resource=cls.hinge, quantity=8)
             BOMItem.objects.create(product=p, resource=cls.screw, quantity=32)
 
@@ -585,11 +586,11 @@ class AIReviewAdminTests(_SubmissionFixtures):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        cls.screw = Resource.objects.create(
+        cls.screw = Resource.objects.create(company=tc(), 
             resource_name='Screw', category='Hardware', unit='nos', rate=Decimal('2.34'),
         )
         for i in (1, 2):
-            p = Product.objects.create(product_code=f'CT-{i}', product_name=f'Coffee Table {i}')
+            p = Product.objects.create(company=tc(), product_code=f'CT-{i}', product_name=f'Coffee Table {i}')
             BOMItem.objects.create(product=p, resource=cls.hinge, quantity=8)
             BOMItem.objects.create(product=p, resource=cls.screw, quantity=32)
 

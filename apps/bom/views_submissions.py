@@ -21,6 +21,7 @@ from django.views.decorators.http import require_POST
 
 from apps.carpenter.models import BOMSubmission, SubmissionFinding, SubmissionLine
 from apps.core.decorators import admin_required, not_carpenter
+from apps.core.tenancy import company_object_or_404
 from apps.products.models import Product
 from apps.products.views import _generate_unique_product_code
 from apps.resources.models import DIMENSIONAL_UNIT_CHOICES
@@ -81,7 +82,7 @@ def submission_link_create(request, product_pk=None):
     copying a similar one, and approval creates it."""
     product = None
     if product_pk is not None:
-        product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+        product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
 
     try:
         days = int(request.POST.get('expiry_days') or BOMSubmission.DEFAULT_EXPIRY_DAYS)
@@ -94,6 +95,7 @@ def submission_link_create(request, product_pk=None):
         language = 'en'
 
     submission = BOMSubmission.objects.create(
+        company=request.company,
         product=product,
         created_by=request.user,
         carpenter_name=request.POST.get('carpenter_name', '').strip()[:100],
@@ -110,7 +112,8 @@ def submission_link_create(request, product_pk=None):
 @admin_required
 def submission_list(request):
     submissions = (
-        BOMSubmission.objects.select_related('product', 'created_by', 'reviewed_by')
+        BOMSubmission.objects.for_company(request.company)
+        .select_related('product', 'created_by', 'reviewed_by')
         .annotate(
             status_rank=Case(
                 When(status=BOMSubmission.STATUS_PENDING, then=Value(0)),
@@ -129,7 +132,7 @@ def submission_list(request):
     product = None
     product_pk = request.GET.get('product', '')
     if product_pk.isdigit():
-        product = Product.objects.filter(pk=product_pk).first()
+        product = Product.objects.for_company(request.company).filter(pk=product_pk).first()
         submissions = submissions.filter(product_id=product_pk)
 
     page = Paginator(submissions, 20).get_page(request.GET.get('page'))
@@ -230,7 +233,7 @@ def _render_detail(request, submission, posted=None, errors=None):
 @admin_required
 def submission_detail(request, pk):
     submission = get_object_or_404(
-        BOMSubmission.objects.select_related('product', 'based_on'), pk=pk,
+        BOMSubmission.objects.for_company(request.company).select_related('product', 'based_on'), pk=pk,
     )
     return _render_detail(request, submission)
 
@@ -241,7 +244,7 @@ def submission_detail(request, pk):
 @require_POST
 def submission_approve(request, pk):
     submission = get_object_or_404(
-        BOMSubmission.objects.select_related('product', 'based_on'), pk=pk,
+        BOMSubmission.objects.for_company(request.company).select_related('product', 'based_on'), pk=pk,
     )
     if submission.status != BOMSubmission.STATUS_PENDING:
         messages.error(request, 'Only submissions waiting for review can be approved.')
@@ -265,7 +268,7 @@ def submission_approve(request, pk):
                  else post.get(f'part_{line.pk}') or line.part_name)
         try:
             if line.line_type == SubmissionLine.TYPE_BOM:
-                cleaned.append(clean_bom_line(line.resource_id, post.get(f'quantity_{line.pk}')))
+                cleaned.append(clean_bom_line(line.resource_id, post.get(f'quantity_{line.pk}'), company=submission.company))
             else:
                 cleaned.append(clean_dimension_line(
                     line.resource_id,
@@ -279,6 +282,7 @@ def submission_approve(request, pk):
                     breadth_unit=post.get(f'breadth_unit_{line.pk}'),
                     height_unit=post.get(f'height_unit_{line.pk}'),
                     length_unit=post.get(f'length_unit_{line.pk}'),
+                    company=submission.company,
                 ))
         except LineError as e:
             errors.append(f'{label}: {e}')
@@ -292,7 +296,7 @@ def submission_approve(request, pk):
         if post.get(f'add_finding_{finding.pk}') != 'on' or finding.resource_id in in_lines:
             continue
         try:
-            cleaned.append(clean_bom_line(finding.resource_id, post.get(f'finding_qty_{finding.pk}')))
+            cleaned.append(clean_bom_line(finding.resource_id, post.get(f'finding_qty_{finding.pk}'), company=submission.company))
             in_lines.add(finding.resource_id)
         except LineError as e:
             errors.append(f'{finding.resource.resource_name}: {e}')
@@ -313,8 +317,9 @@ def submission_approve(request, pk):
             # product also inherits its HSN / GST settings.
             template = submission.based_on
             product = Product.objects.create(
+                company=submission.company,
                 product_name=new_product_name,
-                product_code=_generate_unique_product_code(new_product_name),
+                product_code=_generate_unique_product_code(new_product_name, submission.company),
                 **({'hsn_code': template.hsn_code, 'gst_rate': template.gst_rate}
                    if template else {}),
             )
@@ -341,7 +346,7 @@ def submission_approve(request, pk):
 @require_POST
 def submission_reject(request, pk):
     with transaction.atomic():
-        submission = get_object_or_404(BOMSubmission.objects.select_for_update(), pk=pk)
+        submission = get_object_or_404(BOMSubmission.objects.for_company(request.company).select_for_update(), pk=pk)
         if submission.status != BOMSubmission.STATUS_PENDING:
             messages.error(request, 'Only submissions waiting for review can be rejected.')
             return redirect('bom:submission_detail', pk=pk)
@@ -361,7 +366,7 @@ def submission_reject(request, pk):
 @require_POST
 def submission_revoke(request, pk):
     with transaction.atomic():
-        submission = get_object_or_404(BOMSubmission.objects.select_for_update(), pk=pk)
+        submission = get_object_or_404(BOMSubmission.objects.for_company(request.company).select_for_update(), pk=pk)
         if submission.status != BOMSubmission.STATUS_OPEN:
             messages.error(request, 'Only unused links can be revoked.')
             return redirect('bom:submission_detail', pk=pk)
@@ -381,7 +386,7 @@ def submission_ai_check(request, pk):
     before the reviewer existed). Replaces earlier findings; the
     carpenter's answers to those are lost, so only offered while pending."""
     submission = get_object_or_404(
-        BOMSubmission.objects.select_related('product', 'based_on'), pk=pk,
+        BOMSubmission.objects.for_company(request.company).select_related('product', 'based_on'), pk=pk,
     )
     if submission.status != BOMSubmission.STATUS_PENDING:
         messages.error(request, 'Only submissions waiting for review can be checked.')
@@ -392,6 +397,7 @@ def submission_ai_check(request, pk):
         reviewer.submission_product_name(submission),
         product=submission.product, based_on=submission.based_on,
         use_ai=reviewer_llm.is_configured(),
+        company=submission.company,
     )
     with transaction.atomic():
         submission.findings.all().delete()

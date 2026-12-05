@@ -8,6 +8,7 @@ from apps.suppliers.models import Supplier, ResourceSupplier
 from apps.bom.models import BOMItem
 import pandas as pd
 from .services import _sheet_exists
+from apps.core.testing import make_company, make_user, tc  # noqa: F401
 
 class ImportServicesTests(SimpleTestCase):
     def test_sheet_exists_closes_temp_file(self):
@@ -25,12 +26,12 @@ class ImportServicesTests(SimpleTestCase):
 class EffectiveRateTest(TestCase):
 
     def setUp(self):
-        ResourceCategory.objects.create(name='Wood')
-        self.resource = Resource.objects.create(
+        ResourceCategory.objects.create(company=tc(), name='Wood')
+        self.resource = Resource.objects.create(company=tc(), 
             resource_name='Teak', category='Wood',
             unit='SFT', rate=Decimal('500.00'),
         )
-        self.supplier = Supplier.objects.create(supplier_name='ABC Wood')
+        self.supplier = Supplier.objects.create(company=tc(), supplier_name='ABC Wood')
 
     def test_master_rate_when_no_suppliers(self):
         self.assertEqual(self.resource.effective_rate, Decimal('500.00'))
@@ -55,19 +56,19 @@ class EffectiveRateTest(TestCase):
 class BOMItemCostTest(TestCase):
 
     def setUp(self):
-        ResourceCategory.objects.create(name='Wood')
-        self.resource = Resource.objects.create(
+        ResourceCategory.objects.create(company=tc(), name='Wood')
+        self.resource = Resource.objects.create(company=tc(), 
             resource_name='Teak', category='Wood',
             unit='SFT', rate=Decimal('500.00'),
         )
-        self.product = Product.objects.create(
+        self.product = Product.objects.create(company=tc(), 
             product_name='Test Table', product_code='TEST-TABLE',
         )
         self.bom_item = BOMItem.objects.create(
             product=self.product, resource=self.resource,
             quantity=Decimal('10.00'),
         )
-        self.supplier = Supplier.objects.create(supplier_name='ABC Wood')
+        self.supplier = Supplier.objects.create(company=tc(), supplier_name='ABC Wood')
 
     def test_cost_uses_master_rate_when_no_supplier(self):
         # 10 × 500 = 5000
@@ -95,14 +96,14 @@ class ValidateWoodUnitTests(TestCase):
         from .services import validate_wood
         self.validate_wood = validate_wood
 
-        self.product = Product.objects.create(
+        self.product = Product.objects.create(company=tc(), 
             product_name='Test Table', product_code='TEST-TABLE',
         )
-        self.teak = Resource.objects.create(
+        self.teak = Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', category='Carpentry Materials',
             material_type='solid_wood', unit='cft', rate=Decimal('1000'),
         )
-        self.ply = Resource.objects.create(
+        self.ply = Resource.objects.create(company=tc(), 
             resource_name='Plywood 6mm', category='Carpentry Materials',
             material_type='sheet', unit='sqft', rate=Decimal('80'),
         )
@@ -133,7 +134,7 @@ class ValidateWoodUnitTests(TestCase):
             'Width': 2, 'Breath': 2, 'Length': 8,
             'WU': 'in', 'BU': 'in', 'LU': 'ft',
         }])
-        errors = self.validate_wood(path)
+        errors = self.validate_wood(path, tc())
         os.remove(path)
         self.assertEqual(errors, [])
 
@@ -143,7 +144,7 @@ class ValidateWoodUnitTests(TestCase):
             'Width': 2, 'Breath': 2, 'Length': 8,
             'WU': '0.5', 'BU': 'in', 'LU': 'ft',   # garbage WU
         }])
-        errors = self.validate_wood(path)
+        errors = self.validate_wood(path, tc())
         os.remove(path)
         self.assertTrue(any('Width Unit' in e['message'] for e in errors))
 
@@ -156,7 +157,7 @@ class ValidateWoodUnitTests(TestCase):
             'Width': 4, 'Breath': 8, 'Length': 1,
             'WU': 'ft', 'BU': 'ft', 'LU': 'no',
         }])
-        errors = self.validate_wood(path)
+        errors = self.validate_wood(path, tc())
         os.remove(path)
         self.assertEqual(errors, [])
 
@@ -168,7 +169,7 @@ class ValidateWoodUnitTests(TestCase):
             'Width': 4, 'Breath': 8, 'Length': 1,
             'WU': 'ft', 'BU': 'garbage', 'LU': 'no',
         }])
-        errors = self.validate_wood(path)
+        errors = self.validate_wood(path, tc())
         os.remove(path)
         self.assertTrue(any('Breath Unit' in e['message'] for e in errors))
 
@@ -180,7 +181,7 @@ class ValidateWoodUnitTests(TestCase):
             'Width': 4, 'Breath': None, 'Length': 8,
             'WU': 'ft', 'BU': None, 'LU': 'ft',
         }])
-        errors = self.validate_wood(path)
+        errors = self.validate_wood(path, tc())
         os.remove(path)
         self.assertEqual(errors, [])
 
@@ -190,7 +191,7 @@ class ValidateWoodUnitTests(TestCase):
             'Width': 4, 'Breath': None, 'Length': None,
             'WU': 'ft', 'BU': None, 'LU': None,
         }])
-        errors = self.validate_wood(path)
+        errors = self.validate_wood(path, tc())
         os.remove(path)
         self.assertTrue(errors)
 
@@ -219,11 +220,11 @@ class ResourceTamilColumnsImportTests(TestCase):
     def _import(self, data):
         from .services import validate_resources, import_resources
         path = self._write_resource_sheet(data)
-        self.assertEqual(validate_resources(path), [])
-        return import_resources(path)
+        self.assertEqual(validate_resources(path, tc()), [])
+        return import_resources(path, tc())
 
     def test_workbook_without_new_columns_imports_unchanged(self):
-        existing = Resource.objects.create(
+        existing = Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', category='Carpentry Materials',
             unit='cft', rate=Decimal('900'),
             name_ta='தேக்கு மரம்', aliases='Teak\nதேக்கு',
@@ -258,7 +259,7 @@ class ResourceTamilColumnsImportTests(TestCase):
         self.assertEqual(teak.aliases, 'Teak\nதேக்கு')
 
     def test_tamil_columns_update_existing_resource(self):
-        Resource.objects.create(
+        Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', category='Carpentry Materials',
             unit='cft', rate=Decimal('900'), name_ta='பழைய',
         )
@@ -272,7 +273,7 @@ class ResourceTamilColumnsImportTests(TestCase):
         self.assertEqual(Resource.objects.get(resource_name='Teak Wood').name_ta, 'தேக்கு')
 
     def test_blank_tamil_cell_keeps_existing_value(self):
-        Resource.objects.create(
+        Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', category='Carpentry Materials',
             unit='cft', rate=Decimal('900'), name_ta='தேக்கு', aliases='Teak',
         )

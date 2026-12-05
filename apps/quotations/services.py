@@ -26,7 +26,7 @@ def get_product_base_cost(product):
     return bom_total + dimensional_total
 
 
-def calculate_line_tax(base_cost, markup_percent, quantity, gst_rate, customer_state):
+def calculate_line_tax(base_cost, markup_percent, quantity, gst_rate, customer_state, *, company):
     """
     Returns the marked-up price, line subtotal, and CGST/SGST vs IGST
     breakdown for one quotation line, based on comparing the customer's
@@ -35,7 +35,7 @@ def calculate_line_tax(base_cost, markup_percent, quantity, gst_rate, customer_s
     marked_up_price = base_cost + (base_cost * markup_percent / Decimal('100'))
     line_subtotal = marked_up_price * quantity
 
-    company_state = SystemConfig.get_config().company_state
+    company_state = SystemConfig.get_config(company).company_state
     same_state = customer_state.strip().lower() == company_state.strip().lower()
 
     tax_amount = line_subtotal * gst_rate / Decimal('100')
@@ -62,7 +62,7 @@ def calculate_line_tax(base_cost, markup_percent, quantity, gst_rate, customer_s
         }
 
 
-def generate_quotation_number():
+def generate_quotation_number(company):
     """
     QTN-{year}-{sequence}, sequence resets each calendar year.
     Called inside transaction.atomic() in the view to avoid a race
@@ -71,10 +71,11 @@ def generate_quotation_number():
     from .models import Quotation
     year = date.today().year
     prefix = f"QTN-{year}-"
-    count = Quotation.objects.filter(quotation_number__startswith=prefix).count()
+    # Each company has its own sequence.
+    count = Quotation.objects.for_company(company).filter(quotation_number__startswith=prefix).count()
     return f"{prefix}{count + 1:04d}"
 
-def generate_invoice_number():
+def generate_invoice_number(company):
     """
     INV-{year}-{sequence}, own counter — independent of quotation_number.
     Called inside transaction.atomic() to avoid a count/save race, same as
@@ -83,5 +84,5 @@ def generate_invoice_number():
     from .models import Invoice
     year = date.today().year
     prefix = f"INV-{year}-"
-    count = Invoice.objects.filter(invoice_number__startswith=prefix).count()
+    count = Invoice.objects.for_company(company).filter(invoice_number__startswith=prefix).count()
     return f"{prefix}{count + 1:04d}"

@@ -123,7 +123,7 @@ def build_payload(product_name, lines, refs, stats_findings, corrections):
     }
 
 
-def _resolve(name, candidates):
+def _resolve(name, candidates, company):
     """Material name → active Resource. Prefers resources from the list /
     references, then an unambiguous search."""
     name = (name or '').strip()
@@ -133,7 +133,7 @@ def _resolve(name, candidates):
     for resource in candidates:
         if resource.resource_name.lower() == lowered:
             return resource
-    matches = list(search_by_name(Resource.objects.filter(active=True), name, 'resource_name')[:2])
+    matches = list(search_by_name(Resource.objects.for_company(company).filter(active=True), name, 'resource_name')[:2])
     return matches[0] if len(matches) == 1 else None
 
 
@@ -146,9 +146,9 @@ def _parse_json(text):
     return json.loads(text[start:end + 1])
 
 
-def parse_findings(text, lines, refs):
+def parse_findings(text, lines, refs, *, company):
     """Model reply → validated Finding list. Anything malformed or
-    pointing at an unknown material is dropped."""
+    pointing at a material `company` doesn't have is dropped."""
     data = _parse_json(text)
     items = data.get('findings') if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -160,7 +160,7 @@ def parse_findings(text, lines, refs):
     for ref in refs:
         ref_ids |= set(ref.bom)
     candidates = [line['resource'] for line in lines] + \
-        list(Resource.objects.filter(pk__in=ref_ids, active=True))
+        list(Resource.objects.for_company(company).filter(pk__in=ref_ids, active=True))
 
     findings = []
     for item in items:
@@ -172,7 +172,7 @@ def parse_findings(text, lines, refs):
         if kind not in KINDS or not question_en:
             continue
 
-        resource = _resolve(item.get('material'), candidates)
+        resource = _resolve(item.get('material'), candidates, company)
         suggested = ''
         try:
             value = Decimal(str(item.get('suggested_value') or '').strip())
@@ -206,7 +206,7 @@ def parse_findings(text, lines, refs):
     return findings
 
 
-def ai_findings(product_name, lines, refs, stats_findings, corrections):
+def ai_findings(product_name, lines, refs, stats_findings, corrections, *, company):
     if not is_configured():
         return []
     payload = build_payload(product_name, lines, refs, stats_findings, corrections)
@@ -221,7 +221,7 @@ def ai_findings(product_name, lines, refs, stats_findings, corrections):
             max_tokens=4096,      # thinking models spend part of this budget
         )
         text = response.choices[0].message.content if response.choices else ''
-        return parse_findings(text, lines, refs)
+        return parse_findings(text, lines, refs, company=company)
     except Exception:
         # Busy provider, timeout, odd output: the statistical findings
         # still stand on their own.

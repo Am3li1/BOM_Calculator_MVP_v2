@@ -194,19 +194,20 @@ def _draft_row(line):
     return row
 
 
-def draft_to_lines(draft):
+def draft_to_lines(draft, company):
     """Re-validates every draft row. Raises LineError naming the bad row."""
     lines = []
     for i, row in enumerate(draft, start=1):
         try:
             if row['type'] == 'bom':
-                lines.append(clean_bom_line(row['resource_id'], row['quantity']))
+                lines.append(clean_bom_line(row['resource_id'], row['quantity'], company=company))
             else:
                 lines.append(clean_dimension_line(
                     row['resource_id'], row['part_name'], row['width'], row['breadth'],
                     row['length'], row['pieces'], height=row['height'],
                     width_unit=row['width_unit'], breadth_unit=row['breadth_unit'],
                     height_unit=row['height_unit'], length_unit=row['length_unit'],
+                    company=company,
                 ))
         except LineError as e:
             raise LineError(f'Row {i} ({row.get("resource_name", "?")}): {e}')
@@ -252,8 +253,8 @@ def _resource_result(r):
     }
 
 
-def _search_resources(query):
-    active = Resource.objects.filter(active=True)
+def _search_resources(query, company):
+    active = Resource.objects.for_company(company).filter(active=True)
     matches = list(search_by_name(active, query, 'resource_name')[:SEARCH_LIMIT]) if query.strip() else []
     if not matches:
         # Speech often adds extra words ("teak wood plank"): fall back to
@@ -266,8 +267,8 @@ def _search_resources(query):
     return {'matches': [_resource_result(r) for r in matches]}
 
 
-def _search_parts(query):
-    parts = search_by_name(Part.objects.all(), query, 'name')[:SEARCH_LIMIT]
+def _search_parts(query, company):
+    parts = search_by_name(Part.objects.for_company(company), query, 'name')[:SEARCH_LIMIT]
     return {'parts': [{'name': p.name, 'name_ta': p.name_ta} for p in parts]}
 
 
@@ -299,9 +300,9 @@ def execute_tool(name, args, product, state):
     draft = state['draft']
     try:
         if name == 'search_resources':
-            return _search_resources(str(args.get('query', ''))), False
+            return _search_resources(str(args.get('query', '')), product.company), False
         if name == 'search_parts':
-            return _search_parts(str(args.get('query', ''))), False
+            return _search_parts(str(args.get('query', '')), product.company), False
         if name == 'get_current_bom':
             return _current_bom(product), False
         if name == 'get_draft':
@@ -311,7 +312,7 @@ def execute_tool(name, args, product, state):
             if len(draft) >= MAX_DRAFT_ROWS:
                 return {'error': 'The draft is full. Ask the admin to save it first.'}, True
             if name == 'stage_material':
-                line = clean_bom_line(args.get('resource_id'), args.get('quantity'))
+                line = clean_bom_line(args.get('resource_id'), args.get('quantity'), company=product.company)
                 if any(r['type'] == 'bom' and r['resource_id'] == line['resource'].pk for r in draft):
                     return {'error': 'That material is already staged. Remove the staged row first to change it.'}, True
             else:
@@ -323,6 +324,7 @@ def execute_tool(name, args, product, state):
                     breadth_unit=args.get('breadth_unit', 'in'),
                     height_unit=args.get('height_unit', 'in'),
                     length_unit=args.get('length_unit', 'in'),
+                    company=product.company,
                 )
             draft.append(_draft_row(line))
             return {'staged': describe_draft_row(draft[-1]), **_draft_listing(draft)}, False

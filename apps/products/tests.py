@@ -3,6 +3,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from .models import Product
+from apps.core.testing import make_company, make_user, tc  # noqa: F401
 
 
 User = get_user_model()
@@ -10,9 +11,9 @@ User = get_user_model()
 
 class ProductListPaginationTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username='tester', password='pass')
+        self.user = make_user(username='tester', password='pass')
         Product.objects.bulk_create([
-            Product(product_name=f'Product {i}', product_code=f'PROD{i}')
+            Product(company=tc(), product_name=f'Product {i}', product_code=f'PROD{i}')
             for i in range(1, 28)
         ])
 
@@ -43,14 +44,14 @@ class ProductCloneTests(TestCase):
         from apps.bom.models import Part, WoodPart
         from apps.resources.models import Resource
 
-        admin = get_user_model().objects.create_user('boss', password='x', is_staff=True)
+        admin = make_user('boss', password='x', is_staff=True)
         self.client.force_login(admin)
-        product = Product.objects.create(product_name='Cot', product_code='COT')
-        ply = Resource.objects.create(
+        product = Product.objects.create(company=tc(), product_name='Cot', product_code='COT')
+        ply = Resource.objects.create(company=tc(), 
             resource_name='Plywood 10mm', category='Wood and Plywood',
             material_type='sheet', unit='sqft', rate=Decimal('90'),
         )
-        bottom = Part.objects.create(name='Bottom')
+        bottom = Part.objects.create(company=tc(), name='Bottom')
         WoodPart.objects.create(
             product=product, resource=ply, part=bottom, part_name='Bottom',
             width=7, width_unit='ft', length=3, length_unit='ft', pieces=1,
@@ -79,22 +80,22 @@ class ProductCloneExactTests(TestCase):
         from apps.bom.models import BOMItem, Part, WoodPart
         from apps.resources.models import Resource
 
-        admin = get_user_model().objects.create_user('boss2', password='x', is_staff=True)
+        admin = make_user('boss2', password='x', is_staff=True)
         self.client.force_login(admin)
-        product = Product.objects.create(
+        product = Product.objects.create(company=tc(), 
             product_name='Wardrobe', product_code='WARDROBE',
             hsn_code='9403', gst_rate=Decimal('12.00'),
         )
-        teak = Resource.objects.create(
+        teak = Resource.objects.create(company=tc(), 
             resource_name='Teak', category='Wood and Plywood',
             material_type='solid_wood', unit='cft', rate=Decimal('4000'),
         )
-        hinge = Resource.objects.create(
+        hinge = Resource.objects.create(company=tc(), 
             resource_name='Hinge', category='Hardware', unit='nos', rate=Decimal('40'),
         )
         BOMItem.objects.create(product=product, resource=hinge, quantity=Decimal('8.5'))
         WoodPart.objects.create(
-            product=product, resource=teak, part=Part.objects.create(name='Leg'),
+            product=product, resource=teak, part=Part.objects.create(company=tc(), name='Leg'),
             part_name='Leg', width=2, width_unit='in', breadth=3, breadth_unit='in',
             height=1, height_unit='cm', length=30, length_unit='in', pieces=4,
             formula_type='area', formula_expression='width_in * length_ft * pieces',

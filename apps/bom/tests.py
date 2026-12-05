@@ -5,6 +5,7 @@ from django.test import TestCase
 from apps.products.models import Product
 from apps.resources.models import Resource
 from apps.bom.models import WoodPart
+from apps.core.testing import make_company, make_user, tc  # noqa: F401
 
 
 class WoodPartCalculatedQuantityTests(TestCase):
@@ -17,18 +18,18 @@ class WoodPartCalculatedQuantityTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.product = Product.objects.create(
+        cls.product = Product.objects.create(company=tc(), 
             product_code='TEST-01', product_name='Test Product'
         )
-        cls.teak = Resource.objects.create(
+        cls.teak = Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', category='Carpentry Materials',
             material_type='solid_wood', unit='cft', rate=Decimal('1000'),
         )
-        cls.ply = Resource.objects.create(
+        cls.ply = Resource.objects.create(company=tc(), 
             resource_name='Plywood 6mm', category='Carpentry Materials',
             material_type='sheet', unit='sqft', rate=Decimal('80'),
         )
-        cls.other = Resource.objects.create(
+        cls.other = Resource.objects.create(company=tc(), 
             resource_name='Fevicol', category='Miscellaneous',
             material_type='other', unit='kg', rate=Decimal('300'),
         )
@@ -111,7 +112,7 @@ class WoodPartCalculatedQuantityTests(TestCase):
     def test_sqft_resource_is_always_sheet(self):
         # Two-dimensional materials (priced per sq ft) like Teak Ost
         # must use the plywood formula even if saved as solid_wood.
-        ost = Resource.objects.create(
+        ost = Resource.objects.create(company=tc(), 
             resource_name='Teak Ost', category='Wood and Plywood',
             material_type='solid_wood', unit='sqft', rate=Decimal('500'),
         )
@@ -126,7 +127,7 @@ class WoodPartCalculatedQuantityTests(TestCase):
         self.assertAlmostEqual(float(wp.calculated_quantity), 1 / 12, places=6)
 
     def test_sqft_rule_leaves_existing_resources_alone(self):
-        r = Resource.objects.create(
+        r = Resource.objects.create(company=tc(), 
             resource_name='Glass 4mm', category='Glass',
             material_type='other', unit='kg', rate=Decimal('50'),
         )
@@ -186,10 +187,10 @@ class WoodPartFormulaPrecedenceTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.product = Product.objects.create(
+        cls.product = Product.objects.create(company=tc(), 
             product_code='TEST-WP', product_name='WoodPart Formula Product'
         )
-        cls.plain_sheet = Resource.objects.create(
+        cls.plain_sheet = Resource.objects.create(company=tc(), 
             resource_name='Plain Sheet', category='Carpentry Materials',
             material_type='sheet', unit='sqft', rate=Decimal('60'),
         )
@@ -306,12 +307,12 @@ class AssistantTurnTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.product = Product.objects.create(product_code='TABLE-01', product_name='Coffee Table')
-        cls.teak = Resource.objects.create(
+        cls.product = Product.objects.create(company=tc(), product_code='TABLE-01', product_name='Coffee Table')
+        cls.teak = Resource.objects.create(company=tc(), 
             resource_name='Teak Wood', name_ta='தேக்கு', category='Carpentry Materials',
             material_type='solid_wood', unit='cft', rate=Decimal('1000'),
         )
-        cls.hinge = Resource.objects.create(
+        cls.hinge = Resource.objects.create(company=tc(), 
             resource_name='Hinge', category='Hardware', unit='nos', rate=Decimal('50'),
         )
 
@@ -500,13 +501,13 @@ class AssistantViewTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.product = Product.objects.create(product_code='TABLE-01', product_name='Coffee Table')
-        cls.hinge = Resource.objects.create(
+        cls.product = Product.objects.create(company=tc(), product_code='TABLE-01', product_name='Coffee Table')
+        cls.hinge = Resource.objects.create(company=tc(), 
             resource_name='Hinge', category='Hardware', unit='nos', rate=Decimal('50'),
         )
 
     def setUp(self):
-        admin = User.objects.create_user(username='admin1', password='x', is_staff=True)
+        admin = make_user(username='admin1', password='x', is_staff=True)
         self.client.force_login(admin, backend='django.contrib.auth.backends.ModelBackend')
 
     def _turn(self, text, *responses):
@@ -617,17 +618,17 @@ class _ReviewerFixtures(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.hinge = Resource.objects.create(resource_name='Hinge', category='Hardware',
+        cls.hinge = Resource.objects.create(company=tc(), resource_name='Hinge', category='Hardware',
                                             unit='nos', rate=Decimal('87.65'))
-        cls.screw = Resource.objects.create(resource_name='Screw 1 inch', category='Hardware',
+        cls.screw = Resource.objects.create(company=tc(), resource_name='Screw 1 inch', category='Hardware',
                                             unit='nos', rate=Decimal('1.23'))
-        cls.handle = Resource.objects.create(resource_name='Handle', category='Hardware',
+        cls.handle = Resource.objects.create(company=tc(), resource_name='Handle', category='Hardware',
                                              unit='nos', rate=Decimal('45.67'))
-        cls.ply = Resource.objects.create(resource_name='Plywood 18mm', category='Wood and Plywood',
+        cls.ply = Resource.objects.create(company=tc(), resource_name='Plywood 18mm', category='Wood and Plywood',
                                           material_type='sheet', unit='sqft', rate=Decimal('98.76'))
         cls.wardrobes = []
         for i, hinges in enumerate([4, 4, 6, 4], start=1):
-            p = Product.objects.create(product_code=f'WRD-{i}', product_name=f'3-Door Wardrobe {i}')
+            p = Product.objects.create(company=tc(), product_code=f'WRD-{i}', product_name=f'3-Door Wardrobe {i}')
             BOMItem.objects.create(product=p, resource=cls.hinge, quantity=hinges)
             BOMItem.objects.create(product=p, resource=cls.screw, quantity=40)
             BOMItem.objects.create(product=p, resource=cls.handle, quantity=3)
@@ -644,11 +645,11 @@ class _ReviewerFixtures(TestCase):
 class ReviewerStatisticsTests(_ReviewerFixtures):
 
     def test_identical_list_raises_nothing(self):
-        self.assertEqual(reviewer.review(self.full_list(), '3-Door Wardrobe New'), [])
+        self.assertEqual(reviewer.review(self.full_list(), '3-Door Wardrobe New', company=tc()), [])
 
     def test_missing_material_found_from_similar_products(self):
         lines = [_bom(self.hinge, 4), _bom(self.handle, 3)]
-        findings = reviewer.review(lines, '3-Door Wardrobe New')
+        findings = reviewer.review(lines, '3-Door Wardrobe New', company=tc())
         missing = [f for f in findings if f.kind == 'missing']
         self.assertEqual([f.resource_id for f in missing], [self.screw.pk])
         self.assertEqual(missing[0].suggested, '40')
@@ -662,14 +663,14 @@ class ReviewerStatisticsTests(_ReviewerFixtures):
         self.assertIn('Shoe Rack', findings[0].message_en)
 
     def test_companion_rule(self):
-        findings = reviewer.companion_rules([_bom(self.hinge, 4)], reviewer.product_profiles())
+        findings = reviewer.companion_rules([_bom(self.hinge, 4)], reviewer.product_profiles(tc()))
         self.assertIn(self.screw.pk, {f.resource_id for f in findings})
         self.assertEqual(findings[0].kind, 'companion')
 
     def test_quantity_typed_twelve_times_too_big(self):
         lines = self.full_list()
         lines[0] = _bom(self.hinge, 48)
-        findings = [f for f in reviewer.review(lines, '3-Door Wardrobe New') if f.kind == 'quantity']
+        findings = [f for f in reviewer.review(lines, '3-Door Wardrobe New', company=tc()) if f.kind == 'quantity']
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].suggested, '4')
         self.assertEqual(findings[0].current, '48')
@@ -678,42 +679,42 @@ class ReviewerStatisticsTests(_ReviewerFixtures):
     def test_quantity_within_range_is_fine(self):
         lines = self.full_list()
         lines[0] = _bom(self.hinge, 6)
-        self.assertEqual(reviewer.review(lines, '3-Door Wardrobe New'), [])
+        self.assertEqual(reviewer.review(lines, '3-Door Wardrobe New', company=tc()), [])
 
     def test_measurement_over_twelve_feet(self):
         lines = self.full_list()
         lines[3] = _dim(self.ply, 'Side Panel', 2, 6, 72)
-        findings = reviewer.review(lines, '3-Door Wardrobe New')
+        findings = reviewer.review(lines, '3-Door Wardrobe New', company=tc())
         self.assertEqual([(f.kind, f.line_index) for f in findings], [('dimension', 0)])
         self.assertIn('12 feet', findings[0].message_en)
 
     def test_measurement_far_from_same_part(self):
         lines = self.full_list()
         lines[3] = _dim(self.ply, 'Side Panel', 2, 6, 6, unit='in')   # inches instead of feet
-        findings = reviewer.review(lines, '3-Door Wardrobe New')
+        findings = reviewer.review(lines, '3-Door Wardrobe New', company=tc())
         self.assertEqual(findings[0].kind, 'dimension')
 
     def test_findings_never_contain_rates(self):
         lines = [_bom(self.hinge, 48)]
-        text = _json.dumps([f.to_dict() for f in reviewer.review(lines, '3-Door Wardrobe New')])
+        text = _json.dumps([f.to_dict() for f in reviewer.review(lines, '3-Door Wardrobe New', company=tc())])
         for rate in ('87.65', '1.23', '45.67', '98.76'):
             self.assertNotIn(rate, text)
 
     def test_dismissed_and_upheld_suggestion_is_suppressed(self):
         from apps.carpenter.models import BOMSubmission, SubmissionFinding
         for product in self.wardrobes[:3]:
-            submission = BOMSubmission.objects.create(product=product)
+            submission = BOMSubmission.objects.create(company=tc(), product=product)
             SubmissionFinding.objects.create(
                 submission=submission, kind='missing', resource=self.screw, message='x',
                 carpenter_response='dismissed', admin_outcome='rejected',
             )
         lines = [_bom(self.hinge, 4), _bom(self.handle, 3)]
-        findings = reviewer.review(lines, '3-Door Wardrobe New')
+        findings = reviewer.review(lines, '3-Door Wardrobe New', company=tc())
         self.assertNotIn(self.screw.pk, {f.resource_id for f in findings})
 
     def test_record_outcomes_labels_findings(self):
         from apps.carpenter.models import BOMSubmission, SubmissionFinding
-        submission = BOMSubmission.objects.create(product=self.wardrobes[0])
+        submission = BOMSubmission.objects.create(company=tc(), product=self.wardrobes[0])
         missing = SubmissionFinding.objects.create(submission=submission, kind='missing',
                                                    resource=self.screw, message='x')
         ignored = SubmissionFinding.objects.create(submission=submission, kind='missing',
@@ -742,7 +743,7 @@ class ReviewerLLMTests(_ReviewerFixtures):
         refs = reviewer.find_similar_products('3-Door Wardrobe New', lines)
         client = _llm_client(content)
         with _mock.patch.object(reviewer_llm, '_client', return_value=client):
-            return reviewer_llm.ai_findings('3-Door Wardrobe New', lines, refs, [], []), client
+            return reviewer_llm.ai_findings('3-Door Wardrobe New', lines, refs, [], [], company=tc()), client
 
     def test_valid_reply_becomes_ai_findings(self):
         lines = [_bom(self.hinge, 4), _bom(self.screw, 40)]
@@ -777,7 +778,7 @@ class ReviewerLLMTests(_ReviewerFixtures):
         client = _mock.Mock()
         client.chat.completions.create.side_effect = RuntimeError('429')
         with _mock.patch.object(reviewer_llm, '_client', return_value=client):
-            self.assertEqual(reviewer_llm.ai_findings('x', self.full_list(), [], [], []), [])
+            self.assertEqual(reviewer_llm.ai_findings('x', self.full_list(), [], [], [], company=tc()), [])
 
     def test_payload_never_contains_rates(self):
         _, client = self._run('{"findings": []}', [_bom(self.hinge, 48)])
@@ -792,7 +793,7 @@ class ReviewerLLMTests(_ReviewerFixtures):
             {'kind': 'missing', 'material': 'Screw 1 inch', 'question_en': 'Screws?'},
         ]})
         with _mock.patch.object(reviewer_llm, '_client', return_value=_llm_client(reply)):
-            findings = reviewer.review(lines, '3-Door Wardrobe New', use_ai=True)
+            findings = reviewer.review(lines, '3-Door Wardrobe New', use_ai=True, company=tc())
         self.assertEqual([(f.resource_id, f.source) for f in findings], [(self.screw.pk, 'stats')])
 
 
@@ -803,52 +804,52 @@ from apps.bom.services import LineError, clean_dimension_line
 
 class SheetDimensionLineTests(TestCase):
     def setUp(self):
-        self.ply = Resource.objects.create(
+        self.ply = Resource.objects.create(company=tc(), 
             resource_name='Plywood 18mm', category='Wood and Plywood',
             material_type='sheet', unit='sqft', rate=Decimal('90'),
         )
-        self.teak = Resource.objects.create(
+        self.teak = Resource.objects.create(company=tc(), 
             resource_name='Teak', category='Wood and Plywood',
             material_type='solid_wood', unit='cft', rate=Decimal('4000'),
         )
 
     def test_sheet_line_needs_no_breadth(self):
         line = clean_dimension_line(self.ply.pk, 'Top', '2', '', '4', '1',
-                                    width_unit='ft', length_unit='ft')
+                                    width_unit='ft', length_unit='ft', company=tc())
         self.assertEqual(line['breadth'], 0)
         self.assertEqual(line['length'], Decimal('4'))
 
     def test_sheet_line_ignores_a_sent_breadth(self):
-        line = clean_dimension_line(self.ply.pk, 'Top', '2', '9', '4', '1')
+        line = clean_dimension_line(self.ply.pk, 'Top', '2', '9', '4', '1', company=tc())
         self.assertEqual(line['breadth'], 0)
 
     def test_solid_wood_still_needs_breadth(self):
         with self.assertRaises(LineError):
-            clean_dimension_line(self.teak.pk, 'Leg', '2', '', '30', '4')
+            clean_dimension_line(self.teak.pk, 'Leg', '2', '', '30', '4', company=tc())
 
     def test_sheet_line_needs_length(self):
         with self.assertRaises(LineError):
-            clean_dimension_line(self.ply.pk, 'Top', '2', '', '', '1')
+            clean_dimension_line(self.ply.pk, 'Top', '2', '', '', '1', company=tc())
 
 
 class SheetFeetTests(TestCase):
     """Plywood / MDF sizes are always stored in feet."""
 
     def setUp(self):
-        self.ply = Resource.objects.create(
+        self.ply = Resource.objects.create(company=tc(), 
             resource_name='Plywood 12mm', category='Wood and Plywood',
             material_type='sheet', unit='sqft', rate=Decimal('90'),
         )
 
     def test_feet_stay_feet(self):
         line = clean_dimension_line(self.ply.pk, 'Top', '7', '', '3', '1',
-                                    width_unit='ft', length_unit='ft')
+                                    width_unit='ft', length_unit='ft', company=tc())
         self.assertEqual((line['width'], line['length']), (Decimal('7'), Decimal('3')))
         self.assertEqual((line['width_unit'], line['length_unit']), ('ft', 'ft'))
 
     def test_other_units_are_converted_to_feet(self):
         line = clean_dimension_line(self.ply.pk, 'Top', '30', '', '600', '1',
-                                    width_unit='in', length_unit='mm')
+                                    width_unit='in', length_unit='mm', company=tc())
         self.assertEqual(line['width'], Decimal('2.5'))
         self.assertAlmostEqual(float(line['length']), 1.9685, places=4)
         self.assertEqual((line['width_unit'], line['length_unit']), ('ft', 'ft'))

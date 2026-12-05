@@ -1,6 +1,8 @@
 # apps/costing/views.py
 
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import render
+
+from apps.core.tenancy import company_object_or_404
 from django.contrib.auth.decorators import login_required
 from apps.core.decorators import admin_required, not_carpenter
 from collections import defaultdict
@@ -24,7 +26,7 @@ def costing_list(request):
     """
     search_query = request.GET.get('search', '').strip()
 
-    products = Product.objects.filter(
+    products = Product.objects.for_company(request.company).filter(
         is_deleted=False,
         active=True
     ).order_by('product_name').prefetch_related(
@@ -76,7 +78,7 @@ def cost_sheet(request, product_pk):
       category, since a category (e.g. "Carpentry Materials") can
       have costs from both a BOMItem and a WoodPart line.
     """
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
 
     bom_items = BOMItem.objects.filter(
         product=product
@@ -186,27 +188,30 @@ def export_full_workbook(request):
     # ── Fetch all data up front ───────────────────────────────────────
     # select_related() tells Django to JOIN the related table in one
     # SQL query instead of hitting the database once per row.
-    products = Product.objects.filter(
+    company = request.company
+    products = Product.objects.for_company(company).filter(
         is_deleted=False
     ).order_by('product_name')
 
-    resources = Resource.objects.all().order_by('category', 'resource_name')
+    resources = Resource.objects.for_company(company).order_by('category', 'resource_name')
 
-    suppliers = Supplier.objects.all().order_by('supplier_name')
+    suppliers = Supplier.objects.for_company(company).order_by('supplier_name')
 
     supplier_rates = ResourceSupplier.objects.select_related(
         'supplier', 'resource'
-    ).order_by('resource__category', 'resource__resource_name')
+    ).filter(resource__company=company).order_by('resource__category', 'resource__resource_name')
 
     bom_items = BOMItem.objects.select_related(
         'product', 'resource'
     ).filter(
+        product__company=company,
         product__is_deleted=False
     ).order_by('product__product_name', 'resource__category', 'resource__resource_name')
 
     wood_parts = WoodPart.objects.select_related(
         'product', 'resource'
     ).filter(
+        product__company=company,
         product__is_deleted=False
     ).order_by('product__product_name', 'part_name')
 

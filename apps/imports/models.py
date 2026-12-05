@@ -1,6 +1,7 @@
 # apps/imports/models.py
 
 from django.db import models
+from apps.core.tenancy import CompanyManager
 from django.contrib.auth.models import User
 
 
@@ -23,6 +24,13 @@ class ImportLog(models.Model):
         ('partial',            'Partial Success'),
         ('failed',             'Failed'),
     ]
+
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
 
     uploaded_by = models.ForeignKey(
         User,

@@ -1,6 +1,8 @@
 # apps/suppliers/views.py
 
 from django.shortcuts import render, redirect, get_object_or_404
+
+from apps.core.tenancy import company_object_or_404
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from apps.core.decorators import admin_required, not_carpenter
@@ -19,7 +21,7 @@ from decimal import Decimal
 @admin_required
 def supplier_list(request):
     search_query = request.GET.get('search', '').strip()
-    suppliers = Supplier.objects.all()
+    suppliers = Supplier.objects.for_company(request.company)
 
     if search_query:
         suppliers = suppliers.filter(
@@ -46,7 +48,7 @@ def supplier_list(request):
 @admin_required
 def supplier_create(request):
     if request.method == 'POST':
-        form = SupplierForm(request.POST)
+        form = SupplierForm(request.POST, company=request.company)
         if form.is_valid():
             supplier = form.save()
             messages.success(
@@ -57,7 +59,7 @@ def supplier_create(request):
             return redirect(next_url if next_url else 'suppliers:supplier_list')
         messages.error(request, 'Please fix the errors below.')
     else:
-        form = SupplierForm()
+        form = SupplierForm(company=request.company)
 
     return render(request, 'suppliers/form.html', {
         'page_title': 'Add Supplier',
@@ -71,10 +73,10 @@ def supplier_create(request):
 @not_carpenter
 @admin_required
 def supplier_edit(request, pk):
-    supplier = get_object_or_404(Supplier, pk=pk)
+    supplier = company_object_or_404(Supplier, request.company, pk=pk)
 
     if request.method == 'POST':
-        form = SupplierForm(request.POST, instance=supplier)
+        form = SupplierForm(request.POST, instance=supplier, company=request.company)
         if form.is_valid():
             form.save()
             messages.success(
@@ -84,7 +86,7 @@ def supplier_edit(request, pk):
             return redirect('suppliers:supplier_list')
         messages.error(request, 'Please fix the errors below.')
     else:
-        form = SupplierForm(instance=supplier)
+        form = SupplierForm(instance=supplier, company=request.company)
 
     return render(request, 'suppliers/form.html', {
         'page_title': f'Edit — {supplier.supplier_name}',
@@ -99,7 +101,7 @@ def supplier_edit(request, pk):
 @not_carpenter
 @admin_required
 def supplier_toggle_active(request, pk):
-    supplier = get_object_or_404(Supplier, pk=pk)
+    supplier = company_object_or_404(Supplier, request.company, pk=pk)
     if request.method == 'POST':
         supplier.active = not supplier.active
         supplier.save()
@@ -125,7 +127,7 @@ def resource_link_supplier(request, resource_pk):
     """
     from apps.resources.models import Resource
 
-    resource = get_object_or_404(Resource, pk=resource_pk)
+    resource = company_object_or_404(Resource, request.company, pk=resource_pk)
 
     if request.method == 'POST':
         supplier_id  = request.POST.get('supplier_id')
@@ -146,8 +148,8 @@ def resource_link_supplier(request, resource_pk):
             )
             return redirect('resources:detail', pk=resource_pk)
 
-        supplier = get_object_or_404(
-            Supplier, pk=supplier_id, active=True
+        supplier = company_object_or_404(
+            Supplier, request.company, pk=supplier_id, active=True
         )
 
         # Check if this is the first supplier being linked
@@ -198,7 +200,7 @@ def resource_unlink_supplier(request, resource_pk, supplier_pk):
     """
     from apps.resources.models import Resource
 
-    resource = get_object_or_404(Resource, pk=resource_pk)
+    resource = company_object_or_404(Resource, request.company, pk=resource_pk)
     link = get_object_or_404(
         ResourceSupplier,
         resource=resource,
@@ -254,7 +256,7 @@ def resource_set_preferred(request, resource_pk, supplier_pk):
     """
     from apps.resources.models import Resource
 
-    resource = get_object_or_404(Resource, pk=resource_pk)
+    resource = company_object_or_404(Resource, request.company, pk=resource_pk)
 
     if request.method == 'POST':
         with transaction.atomic():
@@ -293,7 +295,7 @@ def resource_update_supplier_rate(request, resource_pk, supplier_pk):
     """
     from apps.resources.models import Resource
 
-    resource = get_object_or_404(Resource, pk=resource_pk)
+    resource = company_object_or_404(Resource, request.company, pk=resource_pk)
     link = get_object_or_404(
         ResourceSupplier,
         resource=resource,
@@ -342,7 +344,7 @@ def supplier_detail(request, pk):
     #       supplier = Supplier.objects.get(pk=pk)
     #   except Supplier.DoesNotExist:
     #       raise Http404
-    supplier = get_object_or_404(Supplier, pk=pk)
+    supplier = company_object_or_404(Supplier, request.company, pk=pk)
 
     # Fetch all ResourceSupplier rows for this supplier.
     #

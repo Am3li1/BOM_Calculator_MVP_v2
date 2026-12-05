@@ -1,6 +1,8 @@
 import json
 
 from django.shortcuts import render, redirect, get_object_or_404
+
+from apps.core.tenancy import company_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
@@ -13,13 +15,13 @@ from .models import BOMItem
 from .services import LineError, apply_lines, describe_result
 
 
-def _is_sheet(resource_id):
+def _is_sheet(resource_id, company):
     """True for a sheet material (plywood / MDF) — measured Width × Length,
     with no Breadth."""
     from apps.resources.models import Resource
     if not str(resource_id or '').isdigit():
         return False
-    return Resource.objects.filter(pk=resource_id, material_type='sheet').exists()
+    return Resource.objects.for_company(company).filter(pk=resource_id, material_type='sheet').exists()
 
 
 def _sheet_size(value, unit):
@@ -39,7 +41,7 @@ def _sheet_size(value, unit):
 def bom_list(request, product_pk):
     from .models import WoodPart
 
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
 
     bom_items  = BOMItem.objects.filter(
         product=product
@@ -69,7 +71,7 @@ def bom_list(request, product_pk):
         'total_bom_cost': total_bom_cost,
         'total_dimensional_cost': total_dimensional_cost,
         'grand_total': grand_total,
-        'pending_for_product': BOMSubmission.objects.filter(
+        'pending_for_product': BOMSubmission.objects.for_company(request.company).filter(
             product=product, status=BOMSubmission.STATUS_PENDING
         ).count(),
         'expiry_days_default': BOMSubmission.DEFAULT_EXPIRY_DAYS,
@@ -128,7 +130,7 @@ def _draft_payload(state):
 @admin_required
 @require_POST
 def assistant_turn(request, product_pk):
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
     if not assistant.is_configured():
         return JsonResponse({'error': 'The assistant is not set up on this server.'}, status=503)
 
@@ -158,7 +160,7 @@ def assistant_turn(request, product_pk):
 @admin_required
 @require_POST
 def assistant_remove_row(request, product_pk):
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
     state = _assistant_state(request, product)
     try:
         index = int(json.loads(request.body or b'{}').get('index'))
@@ -174,7 +176,7 @@ def assistant_remove_row(request, product_pk):
 @admin_required
 @require_POST
 def assistant_reset(request, product_pk):
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
     _save_assistant_state(request, product, None)
     return JsonResponse({'draft': [], 'log': []})
 
@@ -184,7 +186,7 @@ def assistant_reset(request, product_pk):
 @admin_required
 @require_POST
 def assistant_commit(request, product_pk):
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
     state = _assistant_state(request, product)
 
     if not state['draft']:
@@ -192,7 +194,7 @@ def assistant_commit(request, product_pk):
         return redirect('bom:list', product_pk=product.pk)
 
     try:
-        lines = assistant.draft_to_lines(state['draft'])
+        lines = assistant.draft_to_lines(state['draft'], request.company)
     except LineError as e:
         messages.error(request, f'Nothing was saved. {e}')
         return redirect('bom:list', product_pk=product.pk)
@@ -209,7 +211,7 @@ def assistant_commit(request, product_pk):
 def bom_add(request, product_pk):
     from apps.resources.models import Resource
 
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
 
     existing_resource_ids = BOMItem.objects.filter(
         product=product
@@ -218,7 +220,7 @@ def bom_add(request, product_pk):
     # Category-wise, alphabetical-within-category — same ordering
     # used by woodpart_add/woodpart_edit for their resource combobox.
     available_resources = list(
-        Resource.objects.filter(
+        Resource.objects.for_company(request.company).filter(
             active=True
         ).exclude(id__in=existing_resource_ids).order_by('category', 'resource_name')
     )
@@ -231,7 +233,7 @@ def bom_add(request, product_pk):
             messages.error(request, 'Please select a resource and enter a quantity.')
         else:
             try:
-                resource = Resource.objects.get(pk=resource_id, active=True)
+                resource = Resource.objects.for_company(request.company).get(pk=resource_id, active=True)
                 qty = float(quantity)
                 if qty <= 0:
                     raise ValueError("Quantity must be positive.")
@@ -277,7 +279,7 @@ def bom_add(request, product_pk):
 @not_carpenter
 @admin_required
 def bom_remove(request, pk):
-    bom_item = get_object_or_404(BOMItem, pk=pk)
+    bom_item = get_object_or_404(BOMItem, pk=pk, product__company=request.company)
     product_pk = bom_item.product.pk
 
     if request.method == 'POST':
@@ -292,7 +294,7 @@ def bom_remove(request, pk):
 @not_carpenter
 @admin_required
 def bom_edit_quantity(request, pk):
-    bom_item = get_object_or_404(BOMItem, pk=pk)
+    bom_item = get_object_or_404(BOMItem, pk=pk, product__company=request.company)
     product_pk = bom_item.product.pk
 
     if request.method == 'POST':
@@ -320,9 +322,9 @@ def woodpart_add(request, product_pk):
     from apps.resources.models import Resource, DIMENSIONAL_UNIT_CHOICES
     from .models import Part
 
-    product = get_object_or_404(Product, pk=product_pk, is_deleted=False)
-    all_resources = Resource.objects.filter(active=True).order_by('category', 'resource_name')
-    existing_parts = Part.objects.all()
+    product = company_object_or_404(Product, request.company, pk=product_pk, is_deleted=False)
+    all_resources = Resource.objects.for_company(request.company).filter(active=True).order_by('category', 'resource_name')
+    existing_parts = Part.objects.for_company(request.company)
 
     # Unit choices passed to template so we don't hardcode them there
     unit_choices = DIMENSIONAL_UNIT_CHOICES
@@ -354,7 +356,7 @@ def woodpart_add(request, product_pk):
         )
 
         # Sheet materials (plywood / MDF) are Width × Length in feet — no Breadth.
-        if _is_sheet(resource_id):
+        if _is_sheet(resource_id, request.company):
             breadth, breadth_unit = '0', 'ft'
             width, width_unit = _sheet_size(width, width_unit)
             length, length_unit = _sheet_size(length, length_unit)
@@ -364,11 +366,11 @@ def woodpart_add(request, product_pk):
             messages.error(request, 'Please fill in all fields.')
         else:
             try:
-                resource = Resource.objects.get(pk=resource_id, active=True)
+                resource = Resource.objects.for_company(request.company).get(pk=resource_id, active=True)
                 if part_id == '__new__':
-                    part_obj, _ = Part.objects.get_or_create(name=new_part_name)
+                    part_obj, _ = Part.objects.get_or_create(company=request.company, name=new_part_name)
                 else:
-                    part_obj = Part.objects.get(pk=part_id)
+                    part_obj = Part.objects.for_company(request.company).get(pk=part_id)
 
                 new_wood_part = WoodPart(
                     product      = product,
@@ -402,8 +404,8 @@ def woodpart_add(request, product_pk):
                 # Back to a blank form, ready for the next entry.
                 return redirect('bom:wood_add', product_pk=product.pk)
 
-            except Resource.DoesNotExist:
-                messages.error(request, 'Invalid resource selected.')
+            except (Resource.DoesNotExist, Part.DoesNotExist):
+                messages.error(request, 'Invalid resource or part selected.')
             except ValueError:
                 messages.error(
                     request,
@@ -453,10 +455,10 @@ def woodpart_edit(request, pk):
     from apps.resources.models import Resource, DIMENSIONAL_UNIT_CHOICES
     from apps.core.safe_eval import FormulaError
 
-    wood_part = get_object_or_404(WoodPart, pk=pk)
+    wood_part = get_object_or_404(WoodPart, pk=pk, product__company=request.company)
     product = wood_part.product
-    all_resources = Resource.objects.filter(active=True).order_by('category', 'resource_name')
-    existing_parts = Part.objects.all()
+    all_resources = Resource.objects.for_company(request.company).filter(active=True).order_by('category', 'resource_name')
+    existing_parts = Part.objects.for_company(request.company)
 
     unit_choices = DIMENSIONAL_UNIT_CHOICES
 
@@ -481,7 +483,7 @@ def woodpart_edit(request, pk):
         )
 
         # Sheet materials (plywood / MDF) are Width × Length in feet — no Breadth.
-        if _is_sheet(resource_id):
+        if _is_sheet(resource_id, request.company):
             breadth, breadth_unit = '0', 'ft'
             width, width_unit = _sheet_size(width, width_unit)
             length, length_unit = _sheet_size(length, length_unit)
@@ -490,8 +492,8 @@ def woodpart_edit(request, pk):
             messages.error(request, 'Please fill in all fields.')
         else:
             try:
-                resource = Resource.objects.get(pk=resource_id, active=True)
-                part_obj, _ = Part.objects.get_or_create(name=part_name)
+                resource = Resource.objects.for_company(request.company).get(pk=resource_id, active=True)
+                part_obj, _ = Part.objects.get_or_create(company=request.company, name=part_name)
 
                 wood_part.resource     = resource
                 wood_part.part         = part_obj
@@ -521,8 +523,8 @@ def woodpart_edit(request, pk):
                 )
                 return redirect('bom:list', product_pk=product.pk)
 
-            except Resource.DoesNotExist:
-                messages.error(request, 'Invalid resource selected.')
+            except (Resource.DoesNotExist, Part.DoesNotExist):
+                messages.error(request, 'Invalid resource or part selected.')
             except ValueError:
                 messages.error(
                     request,
@@ -563,7 +565,7 @@ def woodpart_remove(request, pk):
     """
     from .models import WoodPart
 
-    wood_part = get_object_or_404(WoodPart, pk=pk)
+    wood_part = get_object_or_404(WoodPart, pk=pk, product__company=request.company)
     product_pk = wood_part.product.pk
 
     if request.method == 'POST':

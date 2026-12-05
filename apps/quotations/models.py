@@ -1,5 +1,6 @@
 # apps/quotations/models.py
 from django.db import models
+from apps.core.tenancy import CompanyManager
 from django.conf import settings
 
 CUSTOMER_TYPE_CHOICES = [
@@ -14,6 +15,13 @@ class MarkupTier(models.Model):
     free-text number per line (which was error-prone — see PROJECT_STATUS.md,
     a stray 1000% typo silently failed validation).
     """
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
     name = models.CharField(max_length=100)          # e.g. "Standard Retail", "Wholesale", "Dealer"
     percentage = models.DecimalField(max_digits=5, decimal_places=2)
     active = models.BooleanField(default=True)
@@ -26,6 +34,13 @@ class MarkupTier(models.Model):
 
 
 class Customer(models.Model):
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
     name = models.CharField(max_length=200)
     phone_number = models.CharField(max_length=20, blank=True)
     email = models.EmailField(blank=True)
@@ -61,7 +76,14 @@ class Quotation(models.Model):
         ('accepted', 'Accepted'), ('rejected', 'Rejected'),
     ]
 
-    quotation_number = models.CharField(max_length=30, unique=True)  # e.g. QTN-2026-0001
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
+    quotation_number = models.CharField(max_length=30)  # e.g. QTN-2026-0001
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name='quotations')
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='draft')
     notes = models.TextField(blank=True)
@@ -90,6 +112,7 @@ class Quotation(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        unique_together = [['company', 'quotation_number']]
 
     def __str__(self):
         return self.quotation_number
@@ -163,6 +186,13 @@ class TallyLedgerMapping(models.Model):
     """
     CUSTOMER_TYPE_CHOICES = CUSTOMER_TYPE_CHOICES  # Alias for backwards compatibility
 
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
     gst_rate = models.DecimalField(max_digits=4, decimal_places=2)
     customer_type = models.CharField(max_length=15, choices=CUSTOMER_TYPE_CHOICES)
 
@@ -172,7 +202,7 @@ class TallyLedgerMapping(models.Model):
     igst_ledger_name = models.CharField(max_length=200, blank=True)  # only needed for inter-state
 
     class Meta:
-        unique_together = ('gst_rate', 'customer_type')
+        unique_together = ('company', 'gst_rate', 'customer_type')
 
     def __str__(self):
         return f"{self.gst_rate}% — {self.get_customer_type_display()}"
@@ -186,7 +216,14 @@ class Invoice(models.Model):
     # Independent sequence from quotation_number — deliberately not derived,
     # since GST invoice numbers must be gap-free and shouldn't be coupled to
     # how many quotations were created/rejected/redrafted.
-    invoice_number = models.CharField(max_length=30, unique=True)  # e.g. INV-2026-0001
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
+    invoice_number = models.CharField(max_length=30)  # e.g. INV-2026-0001
 
     # One quotation can only ever produce one invoice. PROTECT so a quotation
     # can never be hard-deleted out from under an existing invoice.
@@ -214,6 +251,7 @@ class Invoice(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        unique_together = [['company', 'invoice_number']]
 
     def __str__(self):
         return self.invoice_number

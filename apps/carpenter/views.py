@@ -216,7 +216,7 @@ _DIM_FIELDS = ['resource', 'part', 'width', 'width_unit', 'breadth', 'breadth_un
                'height', 'height_unit', 'length', 'length_unit', 'pieces']
 
 
-def _resource_options():
+def _resource_options(company):
     """
     Resource picker data for the public form. Deliberately an explicit
     whitelist of fields — never rate, override or supplier data
@@ -232,7 +232,7 @@ def _resource_options():
             'unit': r.unit,
             'material_type': r.material_type,
         }
-        for r in Resource.objects.filter(active=True).order_by('category', 'resource_name')
+        for r in Resource.objects.for_company(company).filter(active=True).order_by('category', 'resource_name')
     ]
 
 
@@ -244,7 +244,7 @@ def _number(value):
     return format(value.normalize(), 'f')
 
 
-def _product_library():
+def _product_library(company):
     """
     Existing products with their material and part lists, so a carpenter
     can copy a similar product instead of starting from nothing.
@@ -254,7 +254,7 @@ def _product_library():
     """
     products = {
         p.pk: {'id': p.pk, 'name': p.product_name, 'bom': [], 'dim': []}
-        for p in Product.active_products().order_by('product_name')
+        for p in Product.active_products(company).order_by('product_name')
     }
     bom_items = (
         BOMItem.objects.filter(product_id__in=products, resource__active=True)
@@ -285,12 +285,12 @@ def _product_library():
     return [p for p in products.values() if p['bom'] or p['dim']]
 
 
-def _part_options():
+def _part_options(company):
     """Existing part names for the part picker — names only, nothing
     costed."""
     return [
         {'name': p.name, 'name_ta': p.name_ta, 'aliases': p.aliases}
-        for p in Part.objects.order_by('name')
+        for p in Part.objects.for_company(company).order_by('name')
     ]
 
 
@@ -305,7 +305,7 @@ def _rows(post, prefix, fields):
     ]
 
 
-def _parse_submission(post, labels):
+def _parse_submission(post, labels, company):
     """Returns (cleaned_lines, raw_bom_rows, raw_dim_rows, errors)."""
     bom_rows = [r for r in _rows(post, 'bom', ['resource', 'quantity']) if any(r.values())]
     dim_rows = [
@@ -318,7 +318,7 @@ def _parse_submission(post, labels):
 
     for i, row in enumerate(bom_rows, start=1):
         try:
-            line = clean_bom_line(row['resource'], row['quantity'])
+            line = clean_bom_line(row['resource'], row['quantity'], company=company)
             if line['resource'].pk in seen_resources:
                 raise LineError(labels['duplicate'])
             seen_resources.add(line['resource'].pk)
@@ -333,6 +333,7 @@ def _parse_submission(post, labels):
                 row['length'], row['pieces'], height=row['height'],
                 width_unit=row['width_unit'], breadth_unit=row['breadth_unit'],
                 height_unit=row['height_unit'], length_unit=row['length_unit'],
+                company=company,
             ))
         except LineError as e:
             errors.append(f"{labels['dimensions']} — {labels['line']} {i}: {e}")
@@ -380,7 +381,8 @@ def _run_review(submission, lines, product_name, based_on):
         BOMSubmission.objects.filter(pk=submission.pk).update(ai_checks_used=F('ai_checks_used') + 1)
     try:
         return reviewer.review(lines, product_name, product=submission.product,
-                               based_on=based_on, use_ai=use_ai)
+                               based_on=based_on, use_ai=use_ai,
+                               company=submission.company)
     except Exception:
         # The check is a helper — it must never stop a carpenter sending.
         logger.exception('AI BOM reviewer failed; sending without a check')
@@ -389,7 +391,7 @@ def _run_review(submission, lines, product_name, based_on):
 
 def _finding_row(submission, finding, response):
     resource_id = finding.resource_id
-    if resource_id and not Resource.objects.filter(pk=resource_id).exists():
+    if resource_id and not Resource.objects.for_company(submission.company).filter(pk=resource_id).exists():
         resource_id = None
     return SubmissionFinding(
         submission=submission,
@@ -436,12 +438,16 @@ def _finding_cards(findings, post, labels, lang):
 @never_cache
 def link_form(request, token):
     submission = (
-        BOMSubmission.objects.select_related('product')
+        BOMSubmission.objects.select_related('product', 'company')
         .filter(token=token)
         .first()
     )
-    if submission is None or (submission.product and submission.product.is_deleted):
+    if (submission is None or (submission.product and submission.product.is_deleted)
+            or not submission.company.active):
         raise Http404
+    # No logged-in user here: the link's own company is the tenant for
+    # every lookup below (materials, parts, library, based_on, review).
+    company = submission.company
 
     labels = LABELS.get(submission.language, LABELS['en'])
     product = submission.product
@@ -469,11 +475,11 @@ def link_form(request, token):
 
     if request.method == 'POST':
         note = request.POST.get('note', '').strip()[:2000]
-        lines, bom_rows, dim_rows, errors = _parse_submission(request.POST, labels)
+        lines, bom_rows, dim_rows, errors = _parse_submission(request.POST, labels, company)
 
         based_on_id = request.POST.get('based_on', '')
         if based_on_id.isdigit():
-            based_on = Product.active_products().filter(pk=based_on_id).first()
+            based_on = Product.active_products(company).filter(pk=based_on_id).first()
         if product is None:
             new_product_name = ' '.join(request.POST.get('new_product_name', '').split())[:255]
             if not new_product_name:
@@ -542,9 +548,9 @@ def link_form(request, token):
         **base_context,
         'errors': errors,
         'note': note,
-        'resource_options': _resource_options(),
-        'part_options': _part_options(),
-        'product_library': _product_library(),
+        'resource_options': _resource_options(company),
+        'part_options': _part_options(company),
+        'product_library': _product_library(company),
         'unit_choices': DIMENSIONAL_UNIT_CHOICES,
         'initial_rows': {'bom': bom_rows, 'dim': dim_rows},
         # After a failed submit, go straight back to the list being

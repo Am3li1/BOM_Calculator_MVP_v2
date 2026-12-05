@@ -1,12 +1,26 @@
 # apps/products/api.py
 from decimal import Decimal
 
+import hmac
+
 from django.http import JsonResponse
-from django.conf import settings
 from django.views.decorators.http import require_GET
 from django.utils import timezone
 
+from apps.core.models import Company
+
 from .models import Product
+
+
+def _company_for_key(api_key):
+    """The company whose api_key matches (constant-time), or None.
+    Each company has its own key; an empty key disables the API for it."""
+    if not api_key:
+        return None
+    for company in Company.objects.filter(active=True).exclude(api_key=''):
+        if hmac.compare_digest(company.api_key.encode(), api_key.encode()):
+            return company
+    return None
 
 
 def _get_product_cost(product):
@@ -47,13 +61,14 @@ def product_cost_api(request, product_code):
     public internet, but the key still guards against anything else on
     the tailnet reading cost data.
     """
-    api_key = request.headers.get('X-API-Key')
-    if not api_key or api_key != settings.EXTERNAL_API_KEY:
+    company = _company_for_key(request.headers.get('X-API-Key'))
+    if company is None:
         return JsonResponse({'error': 'Invalid or missing API key'}, status=401)
 
+    # The key decides the company: a product of another company is a 404.
     try:
-        product = Product.objects.get(product_code__iexact=product_code, is_deleted=False)
-    except Product.DoesNotExist:
+        product = Product.objects.for_company(company).get(product_code__iexact=product_code, is_deleted=False)
+    except (Product.DoesNotExist, Product.MultipleObjectsReturned):
         return JsonResponse({'error': 'Product not found'}, status=404)
 
     cost = _get_product_cost(product)

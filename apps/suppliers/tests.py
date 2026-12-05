@@ -3,14 +3,15 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 
 from .models import Supplier
+from apps.core.testing import make_company, make_user, tc  # noqa: F401
 
 
 class SupplierViewsTests(TestCase):
     def setUp(self):
         User = get_user_model()
-        self.user = User.objects.create_user('tester', 'tester@example.com', 'password')
+        self.user = make_user('tester', email='tester@example.com', password='password')
         self.client.force_login(self.user)
-        self.supplier = Supplier.objects.create(
+        self.supplier = Supplier.objects.create(company=tc(), 
             supplier_name='Test Co', phone_number='9999999999', gst_number='GST123', active=True
         )
 

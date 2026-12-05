@@ -90,6 +90,12 @@
                                 {{ form.category.errors.0 }}
                             </div>
                             {% endif %}
+                            <div id="new-category-wrap" class="mt-2" style="display:none;">
+                                <input type="text" name="new_category"
+                                       class="form-control" maxlength="100"
+                                       placeholder="e.g. Wood and Plywood, Hardware, Labour"
+                                       value="{{ form.data.new_category|default:'' }}">
+                            </div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label fw-semibold"
@@ -317,6 +323,14 @@
 
     unitSelect.addEventListener('change', syncNewUnitVisibility);
     syncNewUnitVisibility();  // correct on page load too, e.g. after a validation error
+
+    var categorySelect = document.getElementById('id_category');
+    var newCategoryWrap = document.getElementById('new-category-wrap');
+    function syncNewCategoryVisibility() {
+        newCategoryWrap.style.display = (categorySelect.value === '__new__') ? 'block' : 'none';
+    }
+    categorySelect.addEventListener('change', syncNewCategoryVisibility);
+    syncNewCategoryVisibility();
 })();
 </script>
 

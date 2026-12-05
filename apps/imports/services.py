@@ -87,7 +87,7 @@ def _sheet_exists(path, sheet_name):
 # Validators NEVER write to the database.
 # ════════════════════════════════════════════════════════════════════
 
-def validate_resources(path):
+def validate_resources(path, company):
     """
     Validates the Resource sheet.
 
@@ -161,7 +161,7 @@ def validate_resources(path):
     return errors
 
 
-def validate_products(path):
+def validate_products(path, company):
     """
     Validates the Products sheet.
 
@@ -208,7 +208,7 @@ def validate_products(path):
 
     return errors
 
-def validate_parts(path):
+def validate_parts(path, company):
     """
     Validates the Parts sheet.
     Columns: Product (forward-filled), Part.
@@ -251,7 +251,7 @@ def validate_parts(path):
 
     return errors
 
-def validate_bom(path):
+def validate_bom(path, company):
     """
     Validates the BOM sheet.
 
@@ -343,7 +343,7 @@ def _sheet_length_columns(row):
     return ('Length', 'LU') if has_length else ('Breath', 'BU')
 
 
-def validate_wood(path):
+def validate_wood(path, company):
     """
     Validates the Wood/Ply/MDF (Dimensions) sheet.
 
@@ -381,7 +381,7 @@ def validate_wood(path):
     # same file falls back to 'unknown' and gets the stricter (solid_wood
     # style) validation, since we can't yet tell what it is.
     material_types = dict(
-        Resource.objects.filter(active=True)
+        Resource.objects.for_company(company).filter(active=True)
         .values_list('resource_name', 'material_type')
     )
     material_types = {name.lower(): mt for name, mt in material_types.items()}
@@ -457,7 +457,7 @@ def validate_wood(path):
     return errors
 
 
-def validate_suppliers(path):
+def validate_suppliers(path, company):
     """
     Validates the Suppliers sheet.
 
@@ -568,7 +568,7 @@ def _get_resource_names_from_file(path):
 
 # ── Master validator ──────────────────────────────────────────────────
 
-def validate_workbook(path):
+def validate_workbook(path, company):
     """
     Runs all sheet validators.
     Only validates sheets that actually exist in the workbook.
@@ -596,7 +596,7 @@ def validate_workbook(path):
     for sheet_name, validator_fn in validators:
         if _sheet_exists(path, sheet_name):
             sheets_checked.append(sheet_name)
-            sheet_errors = validator_fn(path)
+            sheet_errors = validator_fn(path, company)
             all_errors.extend(sheet_errors)
 
     return {
@@ -613,7 +613,7 @@ def validate_workbook(path):
 # Each importer assumes data is already validated.
 # ════════════════════════════════════════════════════════════════════
 
-def import_resources(path):
+def import_resources(path, company):
     result = {'imported': 0, 'updated': 0, 'errors': []}
 
     df, read_error = _read_sheet(path, 'Resource')
@@ -654,6 +654,7 @@ def import_resources(path):
             display_fields['aliases'] = str(row['Aliases'])
 
         resource, created = Resource.objects.get_or_create(
+            company=company,
             resource_name=name,
             category=category,
             defaults={'unit': unit, 'rate': rate, 'active': True, **display_fields}
@@ -672,7 +673,7 @@ def import_resources(path):
     return result
 
 
-def import_products(path):
+def import_products(path, company):
     result = {'imported': 0, 'updated': 0, 'errors': []}
 
     try:
@@ -689,7 +690,7 @@ def import_products(path):
             continue
 
         code     = _make_product_code(name)
-        existing = Product.objects.filter(product_code=code).first()
+        existing = Product.objects.for_company(company).filter(product_code=code).first()
 
         if existing:
             if existing.is_deleted:
@@ -700,6 +701,7 @@ def import_products(path):
             result['updated'] += 1
         else:
             Product.objects.create(
+                company=company,
                 product_code=code,
                 product_name=name,
                 active=True,
@@ -708,7 +710,7 @@ def import_products(path):
 
     return result
 
-def import_parts(path):
+def import_parts(path, company):
     result = {'imported': 0, 'updated': 0, 'errors': []}
 
     df, read_error = _read_sheet(path, 'Parts')
@@ -725,13 +727,13 @@ def import_parts(path):
             continue
 
         code    = _make_product_code(product_name)
-        product = Product.objects.filter(
+        product = Product.objects.for_company(company).filter(
             product_code=code, is_deleted=False
         ).first()
         if not product:
             continue   # kept as a sanity check that the sheet's product exists
 
-        _, created = Part.objects.get_or_create(name=part_name)   # drop product=
+        _, created = Part.objects.get_or_create(company=company, name=part_name)   # drop product=
         if created:
             result['imported'] += 1
         else:
@@ -739,7 +741,7 @@ def import_parts(path):
 
     return result
 
-def import_bom(path):
+def import_bom(path, company):
     result = {'imported': 0, 'skipped': 0, 'errors': []}
 
     df, read_error = _read_sheet(path, 'BOM')
@@ -764,10 +766,10 @@ def import_bom(path):
             continue
 
         code     = _make_product_code(product_name)
-        product  = Product.objects.filter(
+        product  = Product.objects.for_company(company).filter(
             product_code=code, is_deleted=False
         ).first()
-        resource = Resource.objects.filter(
+        resource = Resource.objects.for_company(company).filter(
             resource_name=resource_name, active=True
         ).first()
 
@@ -789,7 +791,7 @@ def import_bom(path):
     return result
 
 
-def import_wood(path):
+def import_wood(path, company):
     """
     Imports the Wood/Ply/MDF dimensions sheet.
 
@@ -820,10 +822,10 @@ def import_wood(path):
             continue
 
         code     = _make_product_code(product_name)
-        product  = Product.objects.filter(
+        product  = Product.objects.for_company(company).filter(
             product_code=code, is_deleted=False
         ).first()
-        resource = Resource.objects.filter(
+        resource = Resource.objects.for_company(company).filter(
             resource_name=resource_name, active=True
         ).first()
 
@@ -875,7 +877,7 @@ def import_wood(path):
                 'length':       length,
                 'length_unit':  length_unit,
                 'pieces':       pieces,
-                'part':         Part.objects.get_or_create(name=part_name)[0],
+                'part':         Part.objects.get_or_create(company=company, name=part_name)[0],
             },
         )
 
@@ -887,7 +889,7 @@ def import_wood(path):
     return result
 
 
-def import_suppliers(path):
+def import_suppliers(path, company):
     """
     Imports the Suppliers sheet.
     Uses get_or_create on supplier_name to avoid duplicates.
@@ -916,6 +918,7 @@ def import_suppliers(path):
             phone = ''
 
         supplier, created = Supplier.objects.get_or_create(
+            company=company,
             supplier_name=name,
             defaults={
                 'phone_number': phone,
@@ -937,20 +940,21 @@ def import_suppliers(path):
 
 def import_workbook(path, log, uploaded_by):
     """
-    Runs all importers inside one atomic transaction.
+    Runs all importers inside one atomic transaction, into log.company.
     Receives an existing ImportLog to update (not create new).
     Only called AFTER validate_workbook() returns valid=True.
 
     If anything fails mid-import, the entire transaction rolls back.
     """
+    company = log.company
     try:
         with transaction.atomic():
-            r = import_resources(path) if _sheet_exists(path, 'Resource') else {'imported': 0, 'updated': 0, 'errors': []}
-            p = import_products(path) if _sheet_exists(path, 'Products') else {'imported': 0, 'updated': 0, 'errors': []}
-            pt = import_parts(path) if _sheet_exists(path, 'Parts') else {'imported': 0, 'updated': 0, 'errors': []}
-            b = import_bom(path) if _sheet_exists(path, 'BOM') else {'imported': 0, 'skipped': 0, 'errors': []}
-            w = import_wood(path) if _sheet_exists(path, 'Wood, Ply MDF') else {'imported': 0, 'updated': 0, 'skipped': 0, 'errors': []}
-            s = (import_suppliers(path)
+            r = import_resources(path, company) if _sheet_exists(path, 'Resource') else {'imported': 0, 'updated': 0, 'errors': []}
+            p = import_products(path, company) if _sheet_exists(path, 'Products') else {'imported': 0, 'updated': 0, 'errors': []}
+            pt = import_parts(path, company) if _sheet_exists(path, 'Parts') else {'imported': 0, 'updated': 0, 'errors': []}
+            b = import_bom(path, company) if _sheet_exists(path, 'BOM') else {'imported': 0, 'skipped': 0, 'errors': []}
+            w = import_wood(path, company) if _sheet_exists(path, 'Wood, Ply MDF') else {'imported': 0, 'updated': 0, 'skipped': 0, 'errors': []}
+            s = (import_suppliers(path, company)
                  if _sheet_exists(path, 'Suppliers')
                  else {'imported': 0, 'updated': 0})
 
@@ -1024,7 +1028,7 @@ SHEET_REGISTRY = {
 }
 
 
-def validate_single_sheet(path, sheet_key):
+def validate_single_sheet(path, sheet_key, company):
     """
     Validates one sheet only.
     BOM and Wood cross-reference the database instead of the file
@@ -1042,9 +1046,9 @@ def validate_single_sheet(path, sheet_key):
     entry = SHEET_REGISTRY[sheet_key]
 
     if sheet_key in ('bom', 'wood'):
-        errors = _validate_bom_or_wood_against_db(path, sheet_key)
+        errors = _validate_bom_or_wood_against_db(path, sheet_key, company)
     else:
-        errors = entry['validator'](path)
+        errors = entry['validator'](path, company)
 
     return {
         'valid':          len(errors) == 0,
@@ -1054,7 +1058,7 @@ def validate_single_sheet(path, sheet_key):
     }
 
 
-def _validate_bom_or_wood_against_db(path, sheet_key):
+def _validate_bom_or_wood_against_db(path, sheet_key, company):
     """
     Validates BOM or Wood cross-references against the database
     instead of against sheets in the same file.
@@ -1078,18 +1082,18 @@ def _validate_bom_or_wood_against_db(path, sheet_key):
         df['Product'] = df['Product'].ffill()
 
         db_product_codes = set(
-            Product.objects.filter(
+            Product.objects.for_company(company).filter(
                 is_deleted=False
             ).values_list('product_code', flat=True)
         )
         db_product_name_codes = {
             _make_product_code(name)
-            for name in Product.objects.filter(
+            for name in Product.objects.for_company(company).filter(
                 is_deleted=False
             ).values_list('product_name', flat=True)
         }
         db_resources = set(
-            Resource.objects.filter(
+            Resource.objects.for_company(company).filter(
                 active=True
             ).values_list('resource_name', flat=True)
         )
@@ -1152,12 +1156,12 @@ def _validate_bom_or_wood_against_db(path, sheet_key):
         df['Product'] = df['Product'].ffill()
 
         db_product_codes = set(
-            Product.objects.filter(
+            Product.objects.for_company(company).filter(
                 is_deleted=False
             ).values_list('product_code', flat=True)
         )
         db_resources = set(
-            Resource.objects.filter(
+            Resource.objects.for_company(company).filter(
                 active=True
             ).values_list('resource_name', flat=True)
         )
@@ -1215,7 +1219,7 @@ def import_single_sheet(path, sheet_key, log, uploaded_by):
 
     try:
         with transaction.atomic():
-            result = entry['importer'](path)
+            result = entry['importer'](path, log.company)
             count  = result.get('imported', 0) + result.get('updated', 0)
             setattr(log, entry['log_field'], count)
             log.status    = 'success'

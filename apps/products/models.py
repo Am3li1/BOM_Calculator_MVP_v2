@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from django.db import models
+from apps.core.tenancy import CompanyManager
 
 
 class Product(models.Model):
@@ -17,6 +18,13 @@ class Product(models.Model):
         We never hard-delete products because historical cost data
         linked to them would break. Instead we mark is_deleted=True.
     """
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
     hsn_code = models.CharField(max_length=10, blank=True)
     gst_rate = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('18.00'))
     # choices=[(5, '5%'), (18, '18%')] if you want to lock it down, or free DecimalField if HSN list may grow
@@ -27,7 +35,7 @@ class Product(models.Model):
 
     product_code = models.CharField(
         max_length=100,
-        help_text="Unique product code e.g. WRD-001. Must be unique across all non-deleted products."
+        help_text="Product code e.g. WRD-001. Unique among the company's non-deleted products."
     )
 
     active = models.BooleanField(
@@ -47,6 +55,15 @@ class Product(models.Model):
         ordering = ['product_name']
         verbose_name = "Product"
         verbose_name_plural = "Products"
+        constraints = [
+            # Code is unique per company among non-deleted products only, so a
+            # soft-deleted product's code can be reused.
+            models.UniqueConstraint(
+                fields=['company', 'product_code'],
+                condition=models.Q(is_deleted=False),
+                name='products_product_code_unique_active_per_company',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.product_code} — {self.product_name}"
@@ -63,6 +80,6 @@ class Product(models.Model):
 
     # ── Manager Shortcut ────────────────────────────────────────────
     @classmethod
-    def active_products(cls):
-        """Returns only visible, non-deleted products."""
-        return cls.objects.filter(is_deleted=False, active=True)
+    def active_products(cls, company):
+        """Visible, non-deleted products of `company`."""
+        return cls.objects.for_company(company).filter(is_deleted=False, active=True)

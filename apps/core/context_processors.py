@@ -10,4 +10,5 @@ def user_role(request):
     return {
         'user_role': role,
         'is_carpenter': role == ROLE_CARPENTER,
+        'current_company': getattr(request, 'company', None),
     }

@@ -1,6 +1,7 @@
 # apps/suppliers/models.py
 
 from django.db import models
+from apps.core.tenancy import CompanyManager
 from django.core.validators import MinValueValidator
 from decimal import Decimal
 
@@ -12,9 +13,15 @@ class Supplier(models.Model):
     Future fields: address, email, payment_terms,
                    lead_time_days, performance_score
     """
+    # Tenant — see CLAUDE.md "Multi-tenancy". Always query through
+    # X.objects.for_company(company).
+    company = models.ForeignKey(
+        'core.Company', on_delete=models.PROTECT, related_name='+',
+    )
+    objects = CompanyManager()
+
     supplier_name = models.CharField(
         max_length=255,
-        unique=True,
         help_text="Full name of the supplier company."
     )
     phone_number = models.CharField(
@@ -38,6 +45,7 @@ class Supplier(models.Model):
         ordering = ['supplier_name']
         verbose_name = "Supplier"
         verbose_name_plural = "Suppliers"
+        unique_together = [['company', 'supplier_name']]
 
     def __str__(self):
         return self.supplier_name
