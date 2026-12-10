@@ -342,6 +342,9 @@ Auth is built on **django-allauth**, not Clerk — Clerk has no first-party Djan
 
 **`apps.accounts.UserProfile`** (OneToOne → User, `related_name='profile'`): `role` (admin/viewer/carpenter) + `language` (en/ta). Auto-created for every user by a `post_save` signal (`apps/accounts/signals.py`). `is_staff` stays authoritative for admin and is kept in sync both ways: saving a profile sets `is_staff = (role == 'admin')`; saving a User with `is_staff=True` promotes the role to admin, and `is_staff=False` demotes admin → viewer (carpenter is preserved). Read roles via `apps/core/roles.py` (`get_role`, `is_carpenter`); templates get `user_role` / `is_carpenter` from `apps.core.context_processors.user_role`. Roles are set in User Management (Role select) or the Django admin user page.
 
+### Logout
+- **Logout** is POST-only (`ACCOUNT_LOGOUT_ON_GET=False`): a Log out button in the top bar of every page, the sidebar footer icon and the 403 page (the only way out for a user with no company). GET `/accounts/logout/` shows a styled confirmation (`templates/account/logout.html`).
+
 Role checks remain server-side decorators in `apps/core/decorators.py` (`admin_required`, `not_carpenter`, `carpenter_required`) — do not introduce a separate permissions system.
 
 ---

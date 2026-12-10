@@ -427,3 +427,45 @@ class UserManagementRoleTests(TestCase):
         self.admin.refresh_from_db()
         self.assertTrue(self.admin.is_active)
         self.assertEqual(self.admin.profile.language, 'ta')
+
+
+class LogoutTests(TestCase):
+    """Every account (admin, viewer, carpenter, and one with no company)
+    has a visible way to log out, and it works."""
+
+    def _logout_form(self):
+        return f'action="{reverse("account_logout")}"'
+
+    def _assert_can_log_out(self, user, page):
+        self.client.force_login(user, backend=_MODEL_BACKEND)
+        response = self.client.get(page)
+        self.assertContains(response, self._logout_form(), status_code=response.status_code)
+        self.assertContains(response, 'Log out', status_code=response.status_code)
+
+        response = self.client.post(reverse('account_logout'))
+        self.assertRedirects(response, reverse('account_login'), fetch_redirect_response=False)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_admin_can_log_out(self):
+        self._assert_can_log_out(_make_admin(), reverse('core:dashboard'))
+
+    def test_viewer_can_log_out(self):
+        self._assert_can_log_out(make_user('viewer9', password='x'), reverse('core:dashboard'))
+
+    def test_carpenter_can_log_out(self):
+        self._assert_can_log_out(_make_carpenter(), reverse('carpenter:home'))
+
+    def test_user_without_company_can_log_out_from_403_page(self):
+        lost = User.objects.create_user('lost', password='x')    # no company
+        self.client.force_login(lost, backend=_MODEL_BACKEND)
+        response = self.client.get(reverse('core:dashboard'))
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(response, self._logout_form(), status_code=403)
+        self.client.post(reverse('account_logout'))
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_logout_page_on_get_is_styled_confirmation(self):
+        self.client.force_login(_make_admin(), backend=_MODEL_BACKEND)
+        response = self.client.get(reverse('account_logout'))
+        self.assertContains(response, 'Log out?')
+        self.assertIn('_auth_user_id', self.client.session)   # GET never logs out

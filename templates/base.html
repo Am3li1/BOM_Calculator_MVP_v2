@@ -447,10 +447,14 @@
                     {% if user_role == 'admin' %}Administrator{% elif user_role == 'carpenter' %}Carpenter{% else %}Viewer{% endif %}
                 </div>
             </div>
-            <a href="{% url 'account_logout' %}"
-               style="color:rgba(255,255,255,0.4);" title="Logout">
-                <i class="bi bi-box-arrow-right"></i>
-            </a>
+            {# POST (allauth logs out on POST only) — no confirmation page. #}
+            <form method="post" action="{% url 'account_logout' %}" class="m-0">
+                {% csrf_token %}
+                <button type="submit" title="Log out" aria-label="Log out"
+                        class="btn btn-link p-0" style="color:rgba(255,255,255,0.6);">
+                    <i class="bi bi-box-arrow-right"></i>
+                </button>
+            </form>
         </div>
     </div>
 </nav>
@@ -476,6 +480,15 @@
                 <i class="bi bi-calendar3 me-1"></i>
                 {% now "d M Y" %}
             </span>
+            <span style="font-size:0.75rem;color:#6c757d;" class="d-none d-lg-inline ms-2">
+                <i class="bi bi-person-circle me-1"></i>{{ user.username }}
+            </span>
+            <form method="post" action="{% url 'account_logout' %}" class="m-0 ms-2">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary btn-sm" title="Log out">
+                    <i class="bi bi-box-arrow-right"></i><span class="d-none d-sm-inline ms-1">Log out</span>
+                </button>
+            </form>
         </div>
     </div>
 
