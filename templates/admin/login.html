@@ -1,0 +1,6 @@
+{% extends "admin/login.html" %}
+{# Django admin login (platform superuser) — adds the show-password eye. #}
+{% block extrahead %}{{ block.super }}
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+{% endblock %}
+{% block footer %}{{ block.super }}{% include "partials/password_toggle.html" %}{% endblock %}

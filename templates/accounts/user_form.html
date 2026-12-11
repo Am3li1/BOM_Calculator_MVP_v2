@@ -22,6 +22,14 @@
                    placeholder="e.g. john" required>
         </div>
 
+        <div class="mb-3">
+            <label class="form-label fw-semibold" for="email">Email <span class="text-muted fw-normal">(optional)</span></label>
+            <input type="email" name="email" id="email" class="form-control"
+                   value="{{ edited_user.email|default:'' }}"
+                   placeholder="e.g. john@example.com">
+            <div class="form-text">Used for "Forgot password?" — without it, only an admin can reset this user's password.</div>
+        </div>
+
         {% if not edited_user %}
         <div class="mb-3">
             <label class="form-label fw-semibold">Password</label>

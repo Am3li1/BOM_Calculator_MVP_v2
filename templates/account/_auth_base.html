@@ -1,0 +1,164 @@
+<!-- templates/account/_auth_base.html — standalone layout (login look) for the password-reset pages -->
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{% endblock %} — BOM Costing System</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        * { font-family: 'IBM Plex Sans', sans-serif; }
+
+        body {
+            background: #0A0C10;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .login-wrapper {
+            width: 100%;
+            max-width: 420px;
+            padding: 16px;
+        }
+
+        .login-card {
+            background: #12151B;
+            border: 1px solid #232833;
+            border-radius: 16px;
+            padding: 40px;
+        }
+
+        .login-logo {
+            width: 52px;
+            height: 52px;
+            background: #2F7DFF;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            color: #F5F6F8;
+            margin: 0 auto 20px;
+        }
+
+        .login-card h4 {
+            font-weight: 700;
+            color: #F5F6F8;
+            text-align: center;
+            margin-bottom: 6px;
+        }
+
+        .login-card p.subtitle {
+            color: #7C8494;
+            font-size: 0.875rem;
+            text-align: center;
+            margin-bottom: 28px;
+        }
+
+        .form-label {
+            font-size: 0.825rem;
+            font-weight: 500;
+            color: #F5F6F8;
+        }
+
+        .login-card form input[type="text"],
+        .login-card form input[type="password"],
+        .login-card form input[type="email"] {
+            border-radius: 8px;
+            font-size: 0.9rem;
+            padding: 10px 14px;
+            width: 100%;
+            background: #0A0C10;
+            border: 1px solid #232833;
+            color: #F5F6F8;
+        }
+
+        .login-card form input[type="text"]:focus,
+        .login-card form input[type="password"]:focus,
+        .login-card form input[type="email"]:focus {
+            outline: none;
+            border-color: #2F7DFF;
+            box-shadow: 0 0 0 3px rgba(47,125,255,0.15);
+        }
+
+        .btn-login {
+            background: #2F7DFF;
+            border: none;
+            border-radius: 8px;
+            width: 100%;
+            padding: 11px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: #F5F6F8;
+            margin-top: 4px;
+            transition: background 0.2s;
+        }
+
+        .btn-login:hover { background: #1E6AE6; color: #F5F6F8; }
+
+        .btn-google {
+            background: transparent;
+            border: 1px solid #232833;
+            border-radius: 8px;
+            width: 100%;
+            padding: 11px;
+            font-weight: 500;
+            font-size: 0.85rem;
+            color: #F5F6F8;
+            margin-top: 12px;
+            display: block;
+            text-align: center;
+            text-decoration: none;
+        }
+
+        .btn-google:hover { background: #1A1E27; color: #F5F6F8; }
+
+        .divider {
+            display: flex;
+            align-items: center;
+            text-align: center;
+            color: #7C8494;
+            font-size: 0.75rem;
+            margin: 20px 0 4px;
+        }
+        .divider::before, .divider::after {
+            content: '';
+            flex: 1;
+            border-bottom: 1px solid #232833;
+        }
+        .divider span { padding: 0 10px; }
+
+        .alert, .errorlist {
+            border-radius: 8px;
+            font-size: 0.85rem;
+        }
+        .errorlist { list-style: none; padding: 0; margin: 0 0 12px; color: #E5484D; }
+            .login-link { color: #2F7DFF; text-decoration: none; }
+        .login-link:hover { text-decoration: underline; }
+        .login-card p.body { color: #B4BAC6; font-size: 0.875rem; }
+    </style>
+</head>
+<body>
+
+<div class="login-wrapper">
+    <div class="login-card">
+        <div class="login-logo"><i class="bi {% block icon %}bi-key{% endblock %}"></i></div>
+        {% if messages %}
+            {% for message in messages %}
+            <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+        {% block card %}{% endblock %}
+        <p class="text-center mt-4 mb-0" style="font-size:0.85rem;color:#7C8494;">
+            <a class="login-link" href="{% url 'account_login' %}"><i class="bi bi-arrow-left me-1"></i>Back to sign in</a>
+        </p>
+    </div>
+</div>
+
+{% include "partials/password_toggle.html" %}
+</body>
+</html>
