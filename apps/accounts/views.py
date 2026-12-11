@@ -8,6 +8,8 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from apps.core.decorators import admin_required, not_carpenter
 
@@ -28,6 +30,18 @@ def _save_role(user, role, language, company=None):
     if company is not None:
         profile.company = company
     profile.save()
+
+
+def _clean_email(raw):
+    """'' or a valid address (used for password-reset links); None if invalid."""
+    email = (raw or '').strip()
+    if not email:
+        return ''
+    try:
+        validate_email(email)
+    except ValidationError:
+        return None
+    return email
 
 
 def _company_user_or_404(request, pk):
@@ -61,12 +75,15 @@ def user_list(request):
 def user_create(request):
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
+        email    = _clean_email(request.POST.get('email'))
         password = request.POST.get('password', '').strip()
         role     = request.POST.get('role', UserProfile.ROLE_VIEWER)
         language = request.POST.get('language', 'en')
 
         if not username or not password:
             messages.error(request, 'Username and password are required.')
+        elif email is None:
+            messages.error(request, 'Please enter a valid email address, or leave it blank.')
         elif role not in _VALID_ROLES or language not in _VALID_LANGUAGES:
             messages.error(request, 'Invalid role or language.')
         elif User.objects.filter(username=username).exists():
@@ -75,6 +92,7 @@ def user_create(request):
             with transaction.atomic():
                 user = User.objects.create_user(
                     username=username,
+                    email=email,
                     password=password,
                     is_staff=(role == UserProfile.ROLE_ADMIN),
                 )
@@ -97,6 +115,7 @@ def user_edit(request, pk):
     if request.method == 'POST':
         is_self   = edited_user == request.user
         username  = request.POST.get('username', '').strip()
+        email     = _clean_email(request.POST.get('email'))
         role      = request.POST.get('role', UserProfile.ROLE_VIEWER)
         language  = request.POST.get('language', 'en')
         # The Active checkbox is rendered disabled on your own account, and
@@ -106,6 +125,8 @@ def user_edit(request, pk):
 
         if not username:
             messages.error(request, 'Username is required.')
+        elif email is None:
+            messages.error(request, 'Please enter a valid email address, or leave it blank.')
         elif role not in _VALID_ROLES or language not in _VALID_LANGUAGES:
             messages.error(request, 'Invalid role or language.')
         elif is_self and role != UserProfile.ROLE_ADMIN:
@@ -116,6 +137,7 @@ def user_edit(request, pk):
         else:
             with transaction.atomic():
                 edited_user.username  = username
+                edited_user.email     = email
                 edited_user.is_staff  = role == UserProfile.ROLE_ADMIN
                 edited_user.is_active = is_active
                 edited_user.save()

@@ -1,3 +1,4 @@
+import re
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
@@ -469,3 +470,179 @@ class LogoutTests(TestCase):
         response = self.client.get(reverse('account_logout'))
         self.assertContains(response, 'Log out?')
         self.assertIn('_auth_user_id', self.client.session)   # GET never logs out
+
+
+# Throwaway passwords for the reset tests, generated per run so no
+# password-like literals live in the repo (secret scanners flag them).
+def _random_password():
+    import secrets
+    return f'Tt9!{secrets.token_urlsafe(12)}'
+
+
+OLD_PW, NEW_PW, OTHER_PW = (_random_password() for _ in range(3))
+
+
+def _resettable_user(raw_password):
+    """The 'resetme' account (email resetme@example.com) with a known password."""
+    user = make_user('resetme', email='resetme@example.com')
+    user.set_password(raw_password)
+    user.save()
+    return user
+
+
+@override_settings(PASSWORD_RESET_ENABLED=True)
+class ForgotPasswordTests(TestCase):
+    """'Forgot password?' — allauth's emailed one-time link."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()   # allauth rate limits live in the cache
+        self.user = _resettable_user(OLD_PW)
+
+    def _request_link(self, email='resetme@example.com', username='resetme'):
+        from django.core import mail
+        response = self.client.post(reverse('account_reset_password'),
+                                    {'username': username, 'email': email})
+        self.assertRedirects(response, reverse('account_reset_password_done'),
+                             fetch_redirect_response=False)
+        return mail.outbox
+
+    def _link_from(self, message):
+        import re
+        return re.search(r'http://testserver(/accounts/password/reset/key/\S+)', message.body).group(1)
+
+    def test_login_page_links_to_forgot_password(self):
+        self.assertContains(self.client.get(reverse('account_login')), reverse('account_reset_password'))
+
+    @override_settings(PASSWORD_RESET_ENABLED=False)
+    def test_hidden_and_404_when_email_is_not_configured(self):
+        self.assertNotContains(self.client.get(reverse('account_login')), 'Forgot password?')
+        self.assertEqual(self.client.get(reverse('account_reset_password')).status_code, 404)
+
+    def test_full_reset_flow(self):
+        outbox = self._request_link()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0].to, ['resetme@example.com'])
+        self.assertIn('resetme', outbox[0].body)
+        self.assertNotIn('example.com!', outbox[0].body)     # no Sites-framework boilerplate
+
+        # The emailed link redirects to a one-off set-password page.
+        response = self.client.get(self._link_from(outbox[0]))
+        self.assertEqual(response.status_code, 302)
+        set_password_url = response['Location']
+        self.assertContains(self.client.get(set_password_url), 'Set a new password')
+
+        response = self.client.post(set_password_url, {
+            'password1': NEW_PW, 'password2': NEW_PW,
+        })
+        self.assertRedirects(response, reverse('account_reset_password_from_key_done'),
+                             fetch_redirect_response=False)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PW))
+        self.assertFalse(self.user.check_password(OLD_PW))
+
+    def test_link_works_only_once(self):
+        link = self._link_from(self._request_link()[0])
+        set_password_url = self.client.get(link)['Location']
+        self.client.post(set_password_url, {'password1': NEW_PW,
+                                            'password2': NEW_PW})
+        self.client.logout()
+        response = self.client.get(link, follow=True)
+        self.assertContains(response, 'Link expired')
+
+    def test_weak_password_is_rejected(self):
+        link = self._link_from(self._request_link()[0])
+        set_password_url = self.client.get(link)['Location']
+        response = self.client.post(set_password_url, {'password1': '123', 'password2': '123'})
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(OLD_PW))
+
+    def test_unknown_email_sends_nothing_and_reveals_nothing(self):
+        self.assertEqual(self._request_link('nobody@example.com'), [])
+
+    def test_form_asks_for_username_and_email(self):
+        response = self.client.get(reverse('account_reset_password'))
+        self.assertContains(response, 'name="username"')
+        self.assertContains(response, 'name="email"')
+
+    def test_wrong_username_for_the_email_sends_nothing(self):
+        make_user('someone_else', password='x')
+        for username in ('someone_else', 'no_such_user', ''):
+            with self.subTest(username=username):
+                if username:
+                    self.assertEqual(self._request_link(username=username), [])
+                else:   # username is required
+                    response = self.client.post(reverse('account_reset_password'),
+                                                {'username': '', 'email': 'resetme@example.com'})
+                    self.assertEqual(response.status_code, 200)
+
+    def test_username_match_ignores_case(self):
+        self.assertEqual(len(self._request_link(username='ResetMe')), 1)
+
+    def test_shared_email_resets_only_the_named_account(self):
+        other = make_user('resetme_twin', email='resetme@example.com')
+        outbox = self._request_link(username='resetme_twin')
+        self.assertEqual(len(outbox), 1)
+        self.assertIn('resetme_twin', outbox[0].body)
+        self.assertEqual(len(re.findall(r'/accounts/password/reset/key/', outbox[0].body)), 1)
+
+        set_password_url = self.client.get(self._link_from(outbox[0]))['Location']
+        self.client.post(set_password_url, {'password1': NEW_PW,
+                                            'password2': NEW_PW})
+        other.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertTrue(other.check_password(NEW_PW))
+        self.assertTrue(self.user.check_password(OLD_PW))    # untouched
+
+    def test_inactive_account_gets_no_link(self):
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self._request_link(), [])
+
+    def test_admin_can_set_a_users_email(self):
+        admin = _make_admin()
+        self.client.force_login(admin, backend=_MODEL_BACKEND)
+        self.client.post(reverse('accounts:user_create'), {
+            'username': 'newbie', 'email': 'newbie@example.com', 'password': OTHER_PW,  # ggignore (random per run, test-only)
+            'role': 'viewer', 'language': 'en',
+        })
+        self.assertEqual(User.objects.get(username='newbie').email, 'newbie@example.com')
+        self.client.post(reverse('accounts:user_edit', args=[self.user.pk]), {
+            'username': 'resetme', 'email': 'not-an-email', 'role': 'viewer', 'language': 'en',
+        })
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, 'resetme@example.com')   # invalid email refused
+
+@override_settings(PASSWORD_RESET_ENABLED=True)
+class ShowPasswordToggleTests(TestCase):
+    """Every page with a password box carries the show-password eye."""
+
+    MARKER = 'data-password-toggle'
+
+    def test_public_password_pages(self):
+        for url in (reverse('account_login'), reverse('accounts:signup'), reverse('admin:login')):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertContains(response, 'type="password"')
+                self.assertContains(response, self.MARKER)
+
+    def test_set_new_password_page(self):
+        from django.core import mail
+        _resettable_user(OLD_PW)
+        self.client.post(reverse('account_reset_password'),
+                         {'username': 'resetme', 'email': 'resetme@example.com'})
+        link = re.search(r'http://testserver(/accounts/password/reset/key/\S+)', mail.outbox[0].body).group(1)
+        response = self.client.get(self.client.get(link)['Location'])
+        self.assertContains(response, 'type="password"')
+        self.assertContains(response, self.MARKER)
+
+    def test_admin_password_pages(self):
+        admin = _make_admin()
+        self.client.force_login(admin, backend=_MODEL_BACKEND)
+        for url in (reverse('accounts:user_create'),
+                    reverse('accounts:user_change_password', args=[admin.pk])):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertContains(response, 'type="password"')
+                self.assertContains(response, self.MARKER)

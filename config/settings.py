@@ -177,6 +177,24 @@ LOGIN_URL          = 'account_login'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = 'account_login'
 
+# ── Email (password reset links) ────────────────────────────────────────
+# Set EMAIL_HOST (+ user/password) in Coolify to enable "Forgot password?".
+# Without it, emails are printed to the console in DEBUG and the reset
+# feature is hidden in production (it could not deliver anything).
+EMAIL_HOST          = config('EMAIL_HOST', default='')
+EMAIL_PORT          = config('EMAIL_PORT', default=587, cast=int)
+EMAIL_HOST_USER     = config('EMAIL_HOST_USER', default='')
+EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
+EMAIL_USE_TLS       = config('EMAIL_USE_TLS', default=True, cast=bool)
+EMAIL_USE_SSL       = config('EMAIL_USE_SSL', default=False, cast=bool)
+EMAIL_TIMEOUT       = 15
+DEFAULT_FROM_EMAIL  = config('DEFAULT_FROM_EMAIL', default=EMAIL_HOST_USER or 'webmaster@localhost')
+EMAIL_BACKEND = (
+    'django.core.mail.backends.smtp.EmailBackend' if EMAIL_HOST
+    else 'django.core.mail.backends.console.EmailBackend'
+)
+PASSWORD_RESET_ENABLED = bool(EMAIL_HOST) or DEBUG
+
 # ── Session lifetime by role ────────────────────────────────────────────
 # Django only has one global SESSION_COOKIE_AGE; apps.accounts.signals
 # overrides it per-session on login based on is_staff. STAFF_SESSION_AGE
@@ -196,6 +214,13 @@ ACCOUNT_LOGIN_METHODS = {'username'}
 ACCOUNT_SIGNUP_FIELDS = ['username*', 'password1*', 'password2*']
 ACCOUNT_EMAIL_VERIFICATION = 'none'
 ACCOUNT_LOGOUT_ON_GET = False
+# Password reset (allauth): emailed one-time link. Don't email addresses
+# that have no account (would let anyone spam them) and never reveal
+# whether an email is registered (PREVENT_ENUMERATION, allauth default).
+ACCOUNT_EMAIL_UNKNOWN_ACCOUNTS = False
+# Reset asks for username + email; the link resets that one account only.
+ACCOUNT_FORMS = {'reset_password': 'apps.accounts.forms.UsernameEmailResetPasswordForm'}
+ACCOUNT_EMAIL_SUBJECT_PREFIX = '[BOM Costing] '
 ACCOUNT_LOGOUT_REDIRECT_URL = LOGOUT_REDIRECT_URL
 
 # Google sign-in: provider app config comes entirely from env vars (no

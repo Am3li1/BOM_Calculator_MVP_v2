@@ -308,7 +308,7 @@ Built-in formula by `resource.material_type` (used unless a per-line custom form
 - **Access model:** App is publicly reachable over HTTPS. There is no network-level access control — **authentication is the only access control** (see Security section below).
 - **URL:** `https://bom.lumelabs.dev` (primary, Coolify-managed Let's Encrypt cert)
 - **Default superuser:** created manually via `docker exec ... python manage.py createsuperuser` — change credentials as needed.
-- **Env vars required (set in Coolify UI):** `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `DATABASE_URL` (points to internal Docker network container name, not host IP). Optional: `BOM_ASSISTANT_API_KEY` (enables the BOM voice assistant), `BOM_ASSISTANT_BASE_URL`, `BOM_ASSISTANT_MODEL`.
+- **Env vars required (set in Coolify UI):** `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `DATABASE_URL` (points to internal Docker network container name, not host IP). Optional: `BOM_ASSISTANT_API_KEY` (enables the BOM voice assistant), `BOM_ASSISTANT_BASE_URL`, `BOM_ASSISTANT_MODEL`; `EMAIL_HOST`, `EMAIL_PORT` (587), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (True), `DEFAULT_FROM_EMAIL` (enable "Forgot password?").
 - **Timezone:** `Asia/Kolkata` (IST)
 - **User roles:** Set via the Authentication section below (Admin / Viewer / Carpenter).
 
@@ -342,8 +342,11 @@ Auth is built on **django-allauth**, not Clerk — Clerk has no first-party Djan
 
 **`apps.accounts.UserProfile`** (OneToOne → User, `related_name='profile'`): `role` (admin/viewer/carpenter) + `language` (en/ta). Auto-created for every user by a `post_save` signal (`apps/accounts/signals.py`). `is_staff` stays authoritative for admin and is kept in sync both ways: saving a profile sets `is_staff = (role == 'admin')`; saving a User with `is_staff=True` promotes the role to admin, and `is_staff=False` demotes admin → viewer (carpenter is preserved). Read roles via `apps/core/roles.py` (`get_role`, `is_carpenter`); templates get `user_role` / `is_carpenter` from `apps.core.context_processors.user_role`. Roles are set in User Management (Role select) or the Django admin user page.
 
-### Logout
+### Logout and password reset
 - **Logout** is POST-only (`ACCOUNT_LOGOUT_ON_GET=False`): a Log out button in the top bar of every page, the sidebar footer icon and the 403 page (the only way out for a user with no company). GET `/accounts/logout/` shows a styled confirmation (`templates/account/logout.html`).
+- **Forgot password** = allauth's emailed one-time link (`account_reset_password*` URLs mounted individually in `config/urls.py`; templates in `templates/account/password_reset*.html` on `_auth_base.html`; email text in `templates/account/email/`). Rate-limited by allauth, never reveals whether an email exists (`PREVENT_ENUMERATION`), and never emails unknown addresses (`ACCOUNT_EMAIL_UNKNOWN_ACCOUNTS=False`). The form asks for **username + email** (`apps/accounts/forms.UsernameEmailResetPasswordForm`, via `ACCOUNT_FORMS`): the link is sent only when both belong to the same active account, and resets that username only (even if several users share the email). Admins set `User.email` in User Management (optional field); company sign-up asks for it. Users without an email are told to ask their admin (Users → change password).
+- **Only on when email can be sent:** `settings.PASSWORD_RESET_ENABLED = bool(EMAIL_HOST) or DEBUG`. Off → the login link is hidden and the reset URLs 404. Without `EMAIL_HOST` the console email backend is used (DEBUG prints the email in the runserver console).
+- **Show password:** every password box gets an eye button (`templates/partials/password_toggle.html`, vanilla JS, included in `base.html`, the standalone auth pages and the Django admin login override `templates/admin/login.html`). New standalone pages with a password box must include it.
 
 Role checks remain server-side decorators in `apps/core/decorators.py` (`admin_required`, `not_carpenter`, `carpenter_required`) — do not introduce a separate permissions system.
 
